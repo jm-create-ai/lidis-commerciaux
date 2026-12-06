@@ -1,6 +1,6 @@
 // Service worker : garde l'appli disponible sans réseau.
 // Les documents eux-mêmes sont stockés par l'appli dans IndexedDB.
-const VERSION = "lidis-v5";
+const VERSION = "lidis-v6";
 const SHELL = ["./", "index.html", "app.js", "config.js", "manifest.webmanifest",
   "icon-192.png", "icon-512.png", "fonts/montserrat-latin-500-normal.woff2", "fonts/montserrat-latin-700-normal.woff2", "fonts/montserrat-latin-800-normal.woff2", "vendor/pdf.min.js", "vendor/pdf.worker.min.js"];
 

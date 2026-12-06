@@ -33,6 +33,9 @@ const shown = f => !f.cat.startsWith("_");
 // Libellés à l'affichage (s'appliquent aussi aux tablettes déjà synchronisées)
 const LABELS = { destockage: "Mise en avant" };
 const lab = f => LABELS[f.cat] || f.label;
+// Ordre des rubriques : Mise en avant d'abord, puis Catalogues
+const ORDER = { destockage: 0, catalogues: 1 };
+const ord = f => ORDER[f.cat] ?? f.order;
 
 /* ---------- classement des fichiers ---------- */
 function classify(file, folders) {
@@ -146,7 +149,7 @@ async function sync() {
     for (const id of stored) if (!keep.has(id)) { await del("files", id); await del("thumbs", id); }
 
     // Téléchargements, 3 à la fois, les plus utiles d'abord
-    todo.sort((a, b) => a.order - b.order || stamp(b) - stamp(a));
+    todo.sort((a, b) => ord(a) - ord(b) || stamp(b) - stamp(a));
     const total = todo.reduce((s, f) => s + f.size, 0) || 1; let done = 0, fails = 0, n = 0;
     const tick = () => progress(0.05 + 0.85 * done / total, `Téléchargement ${n}/${todo.length} · ${mb(done)} sur ${mb(total)}`);
     let i = 0;
@@ -243,7 +246,7 @@ function stateText() {
   return "À jour " + (today ? "aujourd'hui à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + fmtDay(t)) + (navigator.onLine ? "" : " · hors ligne");
 }
 function cats() {
-  const m = new Map(); for (const f of index) if (shown(f) && !m.has(f.cat)) m.set(f.cat, { cat: f.cat, label: lab(f), order: f.order });
+  const m = new Map(); for (const f of index) if (shown(f) && !m.has(f.cat)) m.set(f.cat, { cat: f.cat, label: lab(f), order: ord(f) });
   return [...m.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
 }
 function renderChips() {
