@@ -37,6 +37,7 @@ function classify(file, folders) {
   let p = file.parents && file.parents[0];
   while (p && p !== C.driveId && folders[p]) { chain.unshift(folders[p]); p = folders[p].parents && folders[p].parents[0]; }
   const name = file.name;
+  if (file.admin) return { cat: "_banners", label: "Bannières", order: 9, group: "" };
   if (!chain.length) {
     if (/d[ée]stock/i.test(name)) return { cat: "destockage", label: "Déstockage", order: 1, group: "" };
     return { cat: "catalogues", label: "Catalogues", order: 0, group: "" };
@@ -117,13 +118,22 @@ async function sync() {
       const r = await api("/files?" + q); all.push(...r.files); pt = r.nextPageToken || "";
     } while (pt);
 
+    // Dossier d'administration (Sheet + visuels de bannière), hors du Drive des commerciaux
+    if (C.adminFolderId) {
+      try {
+        const q = new URLSearchParams({ q: `'${C.adminFolderId}' in parents and trashed = false`, supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+          pageSize: "200", fields: "files(id,name,mimeType,size,md5Checksum,modifiedTime,createdTime)" });
+        const r = await api("/files?" + q);
+        for (const f of r.files) all.push({ ...f, parents: ["__admin"], admin: true });
+      } catch (e) {}
+    }
     const folders = {}; for (const f of all) if (f.mimeType === "application/vnd.google-apps.folder") folders[f.id] = f;
     const docs = all.filter(f => f.mimeType === "application/pdf" || /^image\/(jpeg|png)$/.test(f.mimeType)).map(f => ({
       id: f.id, name: f.name, mime: f.mimeType, size: +f.size || 0, md5: f.md5Checksum || f.modifiedTime,
       created: f.createdTime, modified: f.modifiedTime, ...classify(f, folders) }));
 
     // Message et bannière depuis le Google Sheet
-    const sheet = all.find(f => f.mimeType === "application/vnd.google-apps.spreadsheet" && f.name.trim().toLowerCase() === C.sheetName.toLowerCase());
+    const sheet = [...all].sort((x, y) => (y.admin ? 1 : 0) - (x.admin ? 1 : 0)).find(f => f.mimeType === "application/vnd.google-apps.spreadsheet" && f.name.trim().toLowerCase() === C.sheetName.toLowerCase());
     if (sheet) { try { rows = parseCsv(await api("/files/" + sheet.id + "/export?mimeType=text%2Fcsv", "text")); await put("meta", "rows", rows); } catch (e) {} }
 
     // Ce qui a changé

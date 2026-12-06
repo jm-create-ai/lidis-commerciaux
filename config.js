@@ -3,7 +3,10 @@
 window.LIDIS_CONFIG = {
   clientId: "1035729627055-a5qap3oadbfc3i2ulgtjrt4ngakvo9rd.apps.googleusercontent.com",
   driveId: "0AEfFJMap70CUUk9PVA",      // Drive partagé « Catalogue en cours »
-  sheetName: "Appli – Messages",       // Google Sheet du pop-up et de la bannière
+  // Dossier « Appli LIDIS – Administration » (hors du Drive des commerciaux) :
+  // contient le Google Sheet du pop-up et de la bannière, et les visuels de bannière.
+  adminFolderId: "1RTOgdaWhUQoVQt9mmb6Cu4NmuwPaB-T1",
+  sheetName: "Appli – Messages",
   domain: "lidis.fr",
   syncEveryHours: 18,                  // proposer une mise à jour si la dernière date de plus de 18 h
   newDays: 7                           // badge « Nouveau » pendant 7 jours
