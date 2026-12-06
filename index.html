@@ -3,34 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#1a1817">
+<meta name="theme-color" content="#2a336c">
 <title>LIDIS Commerciaux</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <style>
-/* Présentoir à catalogues : panneau d'annonces en tête, rayons en dessous.
-   Polices système (aucune dépendance réseau hors connexion). */
-:root{--bg:#fff7f4;--band:#ffe3dc;--card:#fff;--ink:#1a1817;--mute:#6b5e57;--line:#efd3ca;--teal:#0d7680;--claret:#990f3d;--book:#2b2522;--other:#7a6a62}
+/* Charte LIDIS : bleu marine #2a336c, accent or #f0b323, Montserrat (embarquée pour le hors-ligne). */
+:root{--bg:#f3f5fb;--band:#e4e8f5;--card:#fff;--ink:#1d2338;--navy:#2a336c;--gold:#f0b323;--mute:#5d6584;--line:#d9deee;--teal:#2a336c;--claret:#c8102e;--book:#3f4fa0;--other:#6b7394}
+@font-face{font-family:Montserrat;font-weight:500;font-display:swap;src:url(fonts/montserrat-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:Montserrat;font-weight:700;font-display:swap;src:url(fonts/montserrat-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:Montserrat;font-weight:800;font-display:swap;src:url(fonts/montserrat-latin-800-normal.woff2) format("woff2")}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 Montserrat,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-weight:500;-webkit-tap-highlight-color:transparent}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:0 18px;font-weight:600}
 button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
-.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+.primary{background:var(--navy);color:#fff;border-color:var(--navy)}
 .wrap{max-width:1280px;margin:0 auto;padding:0 max(3vw,14px)}
 .hidden{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* barre */
-.bar{background:var(--ink);color:#fff;position:sticky;top:0;z-index:5}
+.bar{background:var(--navy);color:#fff;position:sticky;top:0;z-index:5;border-bottom:4px solid var(--gold)}
 .bar .wrap{display:flex;align-items:center;gap:12px;min-height:64px}
-.logo{font-weight:800;font-size:24px;letter-spacing:-.01em}
+.logo{font-weight:800;font-size:26px;letter-spacing:.02em}
 .logo small{font-weight:500;font-size:14px;opacity:.75;margin-left:8px}
 .state{margin-left:auto;font-size:14px;opacity:.85;text-align:right;line-height:1.25}
 .bar button{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
 .prog{height:4px;background:rgba(255,255,255,.15)}
-.prog i{display:block;height:100%;width:0;background:#ffe14d;transition:width .3s}
-.prompt{background:#ffe14d;color:var(--ink)}
+.prog i{display:block;height:100%;width:0;background:var(--gold);transition:width .3s}
+.prompt{background:var(--gold);color:var(--navy)}
 .prompt .wrap{display:flex;gap:12px;align-items:center;min-height:56px;flex-wrap:wrap;padding-block:6px}
 .prompt b{flex:1 1 240px}
 
@@ -39,31 +41,32 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 .car{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;border-radius:16px}
 .car::-webkit-scrollbar{display:none}
 .slide{flex:0 0 100%;scroll-snap-align:start;min-height:120px;padding:20px 26px;display:flex;flex-direction:column;justify-content:center;color:#fff;text-decoration:none;border-radius:16px}
-.slide.lidis{background:linear-gradient(120deg,var(--claret),#c2185b)}
-.slide.fournisseur{background:linear-gradient(120deg,var(--teal),#13a3a0)}
+.slide.lidis{background:linear-gradient(120deg,var(--navy),#3d4a99)}
+.slide.fournisseur{background:linear-gradient(120deg,var(--gold),#f7cd5f);color:var(--navy)}
 .slide .k{font-size:13px;font-weight:700;opacity:.9}
 .slide h2{margin:2px 0 4px;font-size:clamp(22px,3.2vw,32px);line-height:1.1;font-weight:800}
 .slide p{margin:0;opacity:.95}
 .dots{display:flex;gap:6px;justify-content:center;margin-top:8px}
-.dots i{width:8px;height:8px;border-radius:50%;background:var(--ink);opacity:.25}.dots i.on{opacity:1}
+.dots i{width:8px;height:8px;border-radius:50%;background:var(--navy);opacity:.25}.dots i.on{opacity:1}
 
 /* outils */
 .tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:18px 0 4px}
 .tools input{flex:1 1 260px;min-height:50px;border:1px solid var(--line);border-radius:12px;padding:0 16px;font-size:17px;background:var(--card)}
 .chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .chips button{white-space:nowrap;flex:none}
-.chips button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.chips button[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
 
 /* rayons */
-.shelf h3{font-size:24px;margin:26px 0 12px;display:flex;align-items:baseline;gap:10px}
+.shelf h3{font-size:24px;font-weight:800;color:var(--navy);margin:26px 0 12px;display:flex;align-items:baseline;gap:10px}
 .shelf h3 span{font-size:14px;color:var(--mute);font-weight:500}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));gap:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr));gap:14px}
+@media(max-width:600px){.logo small{display:none}.state{font-size:12px}.bar button{padding:0 12px;font-size:15px}.tools input{flex-basis:100%}.tools{padding-top:14px}.shelf h3{font-size:21px}.grid{gap:10px}.tile .tx{padding:8px 10px 10px}}
 .tile{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;text-align:left;padding:0;font-weight:400;min-height:0}
 .cover{aspect-ratio:3/4;position:relative;display:grid;place-items:center;color:#fff;overflow:hidden}
 .cover img{width:100%;height:100%;object-fit:cover;object-position:top}
 .cover svg{width:40%}
-.k-catalogues .cover{background:var(--teal)}.k-destockage .cover{background:var(--claret)}.k-books .cover{background:var(--book)}.k-offres .cover{background:#b4570f}.k-other .cover{background:var(--other)}
-.badge{position:absolute;top:8px;left:8px;background:#ffe14d;color:var(--ink);font-size:13px;font-weight:800;padding:3px 9px;border-radius:99px}
+.k-catalogues .cover{background:var(--navy)}.k-destockage .cover{background:var(--claret)}.k-books .cover{background:var(--book)}.k-offres .cover{background:#d9961a}.k-other .cover{background:var(--other)}
+.badge{position:absolute;top:8px;left:8px;background:var(--gold);color:var(--navy);font-size:13px;font-weight:800;padding:3px 9px;border-radius:99px}
 .miss{position:absolute;bottom:8px;left:8px;right:8px;background:rgba(0,0,0,.6);font-size:12px;padding:3px 8px;border-radius:8px;text-align:center}
 .tile .tx{padding:10px 12px 12px;display:grid;gap:2px}
 .tile b{font-size:15px;line-height:1.25;overflow-wrap:anywhere}
@@ -81,14 +84,14 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 
 /* accueil / connexion */
 .hello{max-width:560px;margin:8vh auto;padding:0 20px;text-align:center}
-.hello h1{font-size:34px;line-height:1.1;margin:0 0 12px}
+.hello h1{font-size:34px;line-height:1.1;margin:0 0 12px;color:var(--navy);font-weight:800}
 .hello p{color:var(--mute)}
 
 /* fenêtres */
 .ov{position:fixed;inset:0;background:rgba(20,12,10,.55);display:grid;place-items:center;padding:16px;z-index:20}
 .modal{background:var(--card);border-radius:18px;max-width:560px;width:100%;max-height:86vh;overflow:auto;padding:24px}
-.modal h2{margin:0 0 12px;font-size:28px;line-height:1.1}
-.quote{background:var(--band);border-radius:12px;padding:14px 16px;margin-bottom:14px;white-space:pre-wrap}
+.modal h2{margin:0 0 12px;font-size:28px;line-height:1.1;color:var(--navy);font-weight:800}
+.quote{background:var(--band);border-left:4px solid var(--gold);border-radius:12px;padding:14px 16px;margin-bottom:14px;white-space:pre-wrap}
 .quote b{display:block;margin-bottom:4px}
 .nl{list-style:none;padding:0;margin:0 0 16px}
 .nl li{border-bottom:1px solid var(--line)}
@@ -96,8 +99,8 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 .nl small{display:block;color:var(--mute);font-weight:400}
 
 /* lecteur PDF */
-.viewer{position:fixed;inset:0;background:#3a3330;z-index:30;display:flex;flex-direction:column}
-.vbar{display:flex;gap:8px;align-items:center;background:var(--ink);color:#fff;padding:8px 10px}
+.viewer{position:fixed;inset:0;background:#2b2f45;z-index:30;display:flex;flex-direction:column}
+.vbar{display:flex;gap:8px;align-items:center;background:var(--navy);color:#fff;padding:8px 10px}
 .vbar button{background:transparent;color:#fff;border-color:rgba(255,255,255,.35);min-width:48px;padding:0 12px}
 .vbar b{flex:1;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vbar span{font-size:14px;opacity:.8;white-space:nowrap}
@@ -111,7 +114,7 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 
 <header class="bar">
   <div class="wrap">
-    <div class="logo">LIDIS<small>Commerciaux</small></div>
+    <div class="logo">LIDIS<small>Espace commercial</small></div>
     <div class="state" id="state"></div>
     <button id="syncBtn" class="hidden">Mettre à jour</button>
   </div>

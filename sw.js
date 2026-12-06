@@ -1,8 +1,8 @@
 // Service worker : garde l'appli disponible sans réseau.
 // Les documents eux-mêmes sont stockés par l'appli dans IndexedDB.
-const VERSION = "lidis-v1";
+const VERSION = "lidis-v2";
 const SHELL = ["./", "index.html", "app.js", "config.js", "manifest.webmanifest",
-  "icon-192.png", "icon-512.png", "vendor/pdf.min.js", "vendor/pdf.worker.min.js"];
+  "icon-192.png", "icon-512.png", "fonts/montserrat-latin-500-normal.woff2", "fonts/montserrat-latin-700-normal.woff2", "fonts/montserrat-latin-800-normal.woff2", "vendor/pdf.min.js", "vendor/pdf.worker.min.js"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
