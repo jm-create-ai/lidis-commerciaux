@@ -167,11 +167,12 @@ async function sync() {
 
     index = docs; await put("meta", "index", index);
     ls.set("lastSync", String(Date.now()));
+    track("mise à jour", null, todo.length + " fichier(s) téléchargé(s)");
     have = new Set(await keys("files"));
     await makeThumbs();
     render();
     progress(null, fails ? `À jour, ${fails} fichier(s) non téléchargé(s)` : stateText());
-    showMain(); maybeNews(true);
+    showMain(); maybeNews(true); flushTrack();
   } catch (e) {
     progress(null, e.message || "Échec de la mise à jour");
     if (!index.length) { $("helloMsg").textContent = e.message || "Échec de la connexion."; }
@@ -341,6 +342,7 @@ async function openDoc(id) {
   const f = index.find(x => x.id === id); if (!f) return;
   const blob = have.has(id) ? await get("files", id) : null;
   if (!blob) { alert2("Ce document n'est pas encore dans la tablette. Faites une mise à jour en Wi-Fi."); return; }
+  track("document", f);
   $("viewer").classList.remove("hidden"); $("vTitle").textContent = title(f.name); $("pages").innerHTML = '<p style="color:#fff;text-align:center">Ouverture…</p>';
   document.body.style.overflow = "hidden"; vZoom = 1; history.pushState({ v: 1 }, "");
   if (f.mime.startsWith("image/")) { vUrl = URL.createObjectURL(blob); $("pages").innerHTML = `<img src="${vUrl}" alt="" style="display:block;max-width:100%;margin:auto">`; $("vInfo").textContent = ""; return; }
@@ -395,6 +397,27 @@ addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("viewer").cl
 history.replaceState({ v: 0 }, "");
 function alert2(t) { $("mt").textContent = "Information"; $("mBody").innerHTML = `<p>${esc(t)}</p>`; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; }; }
 
+/* ---------- suivi d'utilisation (nominatif, annoncé aux commerciaux) ---------- */
+// Les actions sont gardées dans la tablette, puis envoyées au script Google « Suivi appli »
+// à chaque mise à jour. Le script vérifie l'identité avec le jeton Google de la session.
+const device = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone/iPad" : /Android/.test(navigator.userAgent) ? (/Mobile/.test(navigator.userAgent) ? "Android téléphone" : "Android tablette") : "Ordinateur";
+function track(type, f, extra) {
+  if (!C.trackUrl) return;
+  let q = []; try { q = JSON.parse(ls.get("evq") || "[]"); } catch (e) {}
+  q.push({ t: Date.now(), type, doc: f ? title(f.name) : (extra || ""), cat: f ? lab(f) : "" });
+  ls.set("evq", JSON.stringify(q.slice(-1500)));
+}
+async function flushTrack() {
+  if (!C.trackUrl || !token || tokenExp < Date.now() + 30000 || !navigator.onLine) return;
+  let q = []; try { q = JSON.parse(ls.get("evq") || "[]"); } catch (e) {}
+  if (!q.length) return;
+  try {
+    const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, device, events: q }) });
+    const j = await r.json();
+    if (j && j.ok) { let now = []; try { now = JSON.parse(ls.get("evq") || "[]"); } catch (e) {} ls.set("evq", JSON.stringify(now.slice(q.length))); }
+  } catch (e) {}
+}
+
 /* ---------- démarrage ---------- */
 function showMain() { $("hello").classList.add("hidden"); $("main").classList.remove("hidden"); $("syncBtn").classList.remove("hidden"); }
 function checkPrompt() {
@@ -417,6 +440,6 @@ addEventListener("offline", () => { $("state").textContent = stateText(); });
   have = new Set(await keys("files")); await loadThumbs();
   $("state").textContent = stateText();
   if (!index.length) { $("hello").classList.remove("hidden"); if (!C.clientId) $("helloMsg").textContent = "Appli non configurée : l'ID client Google manque."; return; }
-  showMain(); render(); maybeNews(true); checkPrompt();
+  showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack();
 })();
 })();
