@@ -235,6 +235,13 @@ function until(s) {
   return Infinity;
 }
 const liveRows = type => rows.filter(r => (r.type || "").toLowerCase() === type && until(r.jusqu_au) >= Date.now());
+// Ordre choisi par l'admin : lignes « ordre » du Sheet, dans l'ordre des lignes.
+// Colonne titre = nom du document (ou son début), sans .pdf.
+function pinRank(f) {
+  const n = title(f.name).toLowerCase(), pins = liveRows("ordre").map(r => (r.titre || "").trim().toLowerCase()).filter(Boolean);
+  const i = pins.findIndex(p => n === p || n.startsWith(p)); return i < 0 ? Infinity : i;
+}
+const byPin = (a, b) => { const x = pinRank(a), y = pinRank(b); return x === y ? stamp(b) - stamp(a) : x - y; };
 const safeLink = u => /^https:\/\//.test(u || "") ? u : "";
 
 /* ---------- affichage ---------- */
@@ -268,7 +275,7 @@ function render() {
   if (!list.length) { $("shelves").innerHTML = `<div class="empty">${index.length ? "Aucun document ne correspond." : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>`; return; }
   $("shelves").innerHTML = cats().map(c => {
     let g = list.filter(f => f.cat === c.cat); if (!g.length) return "";
-    g.sort((a, b) => stamp(b) - stamp(a));
+    g.sort(byPin);
     let body;
     if (c.cat === "destockage" && !q) {
       body = `<div class="grid">${tile(g[0])}</div>` + (g.length > 1 ? `<details class="older"><summary>Semaines précédentes (${g.length - 1})</summary><div class="grid">${g.slice(1).map(tile).join("")}</div></details>` : "");
