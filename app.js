@@ -1,0 +1,385 @@
+/* LIDIS Commerciaux : catalogues du Drive « Catalogue en cours », consultables hors connexion. */
+(() => {
+"use strict";
+const C = window.LIDIS_CONFIG;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const API = "https://www.googleapis.com/drive/v3";
+const SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+const DAY = 864e5;
+const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+
+/* ---------- stockage local (IndexedDB) ---------- */
+let idb;
+function openDb() {
+  return new Promise((ok, ko) => {
+    const r = indexedDB.open("lidis", 1);
+    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore("files"); d.createObjectStore("thumbs"); d.createObjectStore("meta"); };
+    r.onsuccess = () => ok(idb = r.result); r.onerror = () => ko(r.error);
+  });
+}
+const tx = (store, mode, fn) => new Promise((ok, ko) => {
+  const t = idb.transaction(store, mode), s = t.objectStore(store); const r = fn(s);
+  t.oncomplete = () => ok(r && r.result); t.onerror = () => ko(t.error); t.onabort = () => ko(t.error);
+});
+const put = (store, k, v) => tx(store, "readwrite", s => s.put(v, k));
+const get = (store, k) => tx(store, "readonly", s => s.get(k));
+const del = (store, k) => tx(store, "readwrite", s => s.delete(k));
+const keys = store => tx(store, "readonly", s => s.getAllKeys());
+
+/* ---------- état ---------- */
+let index = [], rows = [], have = new Set(), thumbs = new Map(), cat = "all", syncing = false;
+
+/* ---------- classement des fichiers ---------- */
+function classify(file, folders) {
+  const chain = [];
+  let p = file.parents && file.parents[0];
+  while (p && p !== C.driveId && folders[p]) { chain.unshift(folders[p]); p = folders[p].parents && folders[p].parents[0]; }
+  const name = file.name;
+  if (!chain.length) {
+    if (/d[ée]stock/i.test(name)) return { cat: "destockage", label: "Déstockage", order: 1, group: "" };
+    return { cat: "catalogues", label: "Catalogues", order: 0, group: "" };
+  }
+  const top = chain[0].name.trim(), group = chain.slice(1).map(f => f.name.trim()).join(" · ");
+  if (/book/i.test(top)) return { cat: "books", label: "Books", order: 2, group };
+  if (/offre/i.test(top)) return { cat: "offres", label: "Offres", order: 3, group: [top, group].filter(Boolean).join(" · ") };
+  if (/fiche/i.test(top)) return { cat: "fiches", label: "Fiches techniques", order: 4, group: group || "Divers" };
+  return { cat: "f-" + chain[0].id, label: top, order: 5, group };
+}
+const title = n => n.replace(/\.(pdf|jpe?g|png)$/i, "").trim();
+const stamp = f => Math.max(Date.parse(f.created) || 0, Date.parse(f.modified) || 0);
+const isNew = f => Date.now() - stamp(f) < C.newDays * DAY;
+const mb = b => (b / 1048576).toFixed(b > 1048576 * 10 ? 0 : 1) + " Mo";
+const fmtDay = t => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+
+/* ---------- connexion Google ---------- */
+let token = null, tokenExp = 0, gisReady = null;
+try { const t = JSON.parse(sessionStorage.getItem("tok") || "null"); if (t && t.exp > Date.now() + 60000) { token = t.v; tokenExp = t.exp; } } catch (e) {}
+function loadGis() {
+  return gisReady ||= new Promise((ok, ko) => {
+    const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client"; s.async = true;
+    s.onload = ok; s.onerror = () => { gisReady = null; ko(new Error("Pas de réseau pour se connecter.")); };
+    document.head.appendChild(s);
+  });
+}
+async function getToken() {
+  if (token && tokenExp > Date.now() + 60000) return token;
+  if (!C.clientId) throw new Error("Appli non configurée : l'ID client Google manque dans config.js.");
+  await loadGis();
+  return new Promise((ok, ko) => {
+    const client = google.accounts.oauth2.initTokenClient({
+      client_id: C.clientId, scope: SCOPE, hd: C.domain, login_hint: ls.get("email") || undefined,
+      callback: r => {
+        if (r.error) return ko(new Error("Connexion refusée (" + r.error + ")."));
+        token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000;
+        try { sessionStorage.setItem("tok", JSON.stringify({ v: token, exp: tokenExp })); } catch (e) {}
+        ok(token);
+      },
+      error_callback: e => ko(new Error(e && e.type === "popup_closed" ? "Connexion annulée." : "Connexion impossible."))
+    });
+    client.requestAccessToken({ prompt: ls.get("email") ? "" : undefined });
+  });
+}
+async function api(path, as = "json", onChunk) {
+  const r = await fetch(path.startsWith("http") ? path : API + path, { headers: { Authorization: "Bearer " + token } });
+  if (r.status === 401) { token = null; sessionStorage.removeItem("tok"); throw new Error("Session expirée : touchez Mettre à jour."); }
+  if (!r.ok) throw new Error("Drive a répondu " + r.status);
+  if (as === "json") return r.json();
+  if (as === "text") return r.text();
+  if (!r.body || !onChunk) return r.blob();
+  const reader = r.body.getReader(), parts = [];
+  for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); onChunk(value.length); }
+  return new Blob(parts, { type: r.headers.get("content-type") || "application/pdf" });
+}
+
+/* ---------- synchronisation ---------- */
+function progress(frac, text) {
+  $("prog").classList.toggle("hidden", frac == null);
+  if (frac != null) $("progBar").style.width = Math.round(frac * 100) + "%";
+  if (text) $("state").textContent = text;
+}
+async function sync() {
+  if (syncing) return; syncing = true;
+  $("prompt").classList.add("hidden"); $("syncBtn").disabled = true;
+  try {
+    progress(0, "Connexion…");
+    await getToken();
+    if (!ls.get("email")) { try { const a = await api("/about?fields=user(emailAddress)"); ls.set("email", a.user.emailAddress); } catch (e) {} }
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    progress(0.02, "Lecture du Drive…");
+    const all = []; let pt = "";
+    do {
+      const q = new URLSearchParams({ corpora: "drive", driveId: C.driveId, includeItemsFromAllDrives: "true", supportsAllDrives: "true",
+        q: "trashed = false", pageSize: "1000", fields: "nextPageToken,files(id,name,mimeType,parents,size,md5Checksum,modifiedTime,createdTime)" });
+      if (pt) q.set("pageToken", pt);
+      const r = await api("/files?" + q); all.push(...r.files); pt = r.nextPageToken || "";
+    } while (pt);
+
+    const folders = {}; for (const f of all) if (f.mimeType === "application/vnd.google-apps.folder") folders[f.id] = f;
+    const docs = all.filter(f => f.mimeType === "application/pdf" || /^image\/(jpeg|png)$/.test(f.mimeType)).map(f => ({
+      id: f.id, name: f.name, mime: f.mimeType, size: +f.size || 0, md5: f.md5Checksum || f.modifiedTime,
+      created: f.createdTime, modified: f.modifiedTime, ...classify(f, folders) }));
+
+    // Message et bannière depuis le Google Sheet
+    const sheet = all.find(f => f.mimeType === "application/vnd.google-apps.spreadsheet" && f.name.trim().toLowerCase() === C.sheetName.toLowerCase());
+    if (sheet) { try { rows = parseCsv(await api("/files/" + sheet.id + "/export?mimeType=text%2Fcsv", "text")); await put("meta", "rows", rows); } catch (e) {} }
+
+    // Ce qui a changé
+    const old = new Map(index.map(f => [f.id, f])), stored = new Set(await keys("files"));
+    const todo = docs.filter(f => !stored.has(f.id) || !old.has(f.id) || old.get(f.id).md5 !== f.md5);
+    const keep = new Set(docs.map(f => f.id));
+    for (const id of stored) if (!keep.has(id)) { await del("files", id); await del("thumbs", id); }
+
+    // Téléchargements, 3 à la fois, les plus utiles d'abord
+    todo.sort((a, b) => a.order - b.order || stamp(b) - stamp(a));
+    const total = todo.reduce((s, f) => s + f.size, 0) || 1; let done = 0, fails = 0, n = 0;
+    const tick = () => progress(0.05 + 0.85 * done / total, `Téléchargement ${n}/${todo.length} · ${mb(done)} sur ${mb(total)}`);
+    let i = 0;
+    const worker = async () => {
+      while (i < todo.length) {
+        const f = todo[i++];
+        try {
+          const blob = await api("/files/" + f.id + "?alt=media&supportsAllDrives=true", "blob", k => { done += k; tick(); });
+          await put("files", f.id, blob); await del("thumbs", f.id); have.add(f.id);
+        } catch (e) { fails++; if (/Session expirée/.test(e.message)) throw e; }
+        n++; tick();
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+
+    index = docs; await put("meta", "index", index);
+    ls.set("lastSync", String(Date.now()));
+    have = new Set(await keys("files"));
+    await makeThumbs();
+    render();
+    progress(null, fails ? `À jour, ${fails} fichier(s) non téléchargé(s)` : stateText());
+    showMain(); maybeNews(true);
+  } catch (e) {
+    progress(null, e.message || "Échec de la mise à jour");
+    if (!index.length) { $("helloMsg").textContent = e.message || "Échec de la connexion."; }
+  } finally { syncing = false; $("syncBtn").disabled = false; }
+}
+
+/* ---------- aperçus de couverture ---------- */
+async function makeThumbs() {
+  if (!window.pdfjsLib) return;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+  const done = new Set(await keys("thumbs"));
+  const need = index.filter(f => f.cat !== "fiches" && have.has(f.id) && !done.has(f.id));
+  let k = 0;
+  for (const f of need) {
+    progress(0.9 + 0.1 * k++ / need.length, `Préparation des aperçus ${k}/${need.length}`);
+    try {
+      const blob = await get("files", f.id);
+      let out;
+      if (f.mime.startsWith("image/")) out = blob;
+      else {
+        const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+        const page = await doc.getPage(1), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 360 / v0.width });
+        const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
+        await page.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise;
+        out = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.72)); doc.destroy();
+      }
+      if (out) await put("thumbs", f.id, out);
+    } catch (e) {}
+  }
+  await loadThumbs();
+}
+async function loadThumbs() {
+  for (const u of thumbs.values()) URL.revokeObjectURL(u);
+  thumbs.clear();
+  for (const id of await keys("thumbs")) { const b = await get("thumbs", id); if (b) thumbs.set(id, URL.createObjectURL(b)); }
+}
+
+/* ---------- Google Sheet : message et bannière ---------- */
+function parseCsv(t) {
+  const out = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true; else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && t[i + 1] === "\n") i++; row.push(cell); out.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); out.push(row); }
+  const head = (out.shift() || []).map(h => h.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\W+/g, "_"));
+  return out.filter(r => r.some(x => x.trim())).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] || "").trim()])));
+}
+function until(s) {
+  if (!s) return Infinity;
+  let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return new Date(+m[3], m[2] - 1, +m[1], 23, 59).getTime();
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return new Date(+m[1], m[2] - 1, +m[3], 23, 59).getTime();
+  return Infinity;
+}
+const liveRows = type => rows.filter(r => (r.type || "").toLowerCase() === type && until(r.jusqu_au) >= Date.now());
+const safeLink = u => /^https:\/\//.test(u || "") ? u : "";
+
+/* ---------- affichage ---------- */
+const ICON = '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10 6h22l6 6v30H10z"/><path d="M32 6v6h6M16 20h16M16 27h16M16 34h10"/></svg>';
+function stateText() {
+  const t = +ls.get("lastSync");
+  if (!t) return "Jamais synchronisé";
+  const d = new Date(t), today = new Date().toDateString() === d.toDateString();
+  return "À jour " + (today ? "aujourd'hui à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + fmtDay(t)) + (navigator.onLine ? "" : " · hors ligne");
+}
+function cats() {
+  const m = new Map(); for (const f of index) if (!m.has(f.cat)) m.set(f.cat, { cat: f.cat, label: f.label, order: f.order });
+  return [...m.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+}
+function renderChips() {
+  $("chips").innerHTML = [{ cat: "all", label: "Tout" }, ...cats()].map(c => `<button data-c="${esc(c.cat)}" aria-pressed="${c.cat === cat}">${esc(c.label)}</button>`).join("");
+}
+function tile(f) {
+  const kc = ["catalogues", "destockage", "books", "offres"].includes(f.cat) ? f.cat : "other";
+  const th = thumbs.get(f.id);
+  return `<button class="tile k-${kc}" data-open="${esc(f.id)}"><div class="cover">${th ? `<img src="${th}" alt="" loading="lazy">` : ICON}${isNew(f) ? '<span class="badge">Nouveau</span>' : ""}${have.has(f.id) ? "" : '<span class="miss">Pas encore téléchargé</span>'}</div><div class="tx"><b>${esc(title(f.name))}</b><small>${f.group ? esc(f.group) + " · " : ""}${esc(fmtDay(stamp(f)))}</small></div></button>`;
+}
+function li(f) {
+  return `<button class="li" data-open="${esc(f.id)}">${esc(title(f.name))}${isNew(f) ? ' <span class="badge" style="position:static">Nouveau</span>' : ""}<small>${have.has(f.id) ? mb(f.size) : "à télécharger"}</small></button>`;
+}
+function render() {
+  renderChips(); renderBanner();
+  const q = $("q").value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const list = index.filter(f => (cat === "all" || f.cat === cat) && (!q || norm(f.name + " " + f.group + " " + f.label).includes(q)));
+  if (!list.length) { $("shelves").innerHTML = `<div class="empty">${index.length ? "Aucun document ne correspond." : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>`; return; }
+  $("shelves").innerHTML = cats().map(c => {
+    let g = list.filter(f => f.cat === c.cat); if (!g.length) return "";
+    g.sort((a, b) => stamp(b) - stamp(a));
+    let body;
+    if (c.cat === "destockage" && !q) {
+      body = `<div class="grid">${tile(g[0])}</div>` + (g.length > 1 ? `<details class="older"><summary>Semaines précédentes (${g.length - 1})</summary><div class="grid">${g.slice(1).map(tile).join("")}</div></details>` : "");
+    } else if (c.cat === "fiches") {
+      const groups = [...new Set(g.map(f => f.group))].sort((a, b) => a.localeCompare(b));
+      body = `<div class="list">${groups.map(gr => { const it = g.filter(f => f.group === gr).sort((a, b) => a.name.localeCompare(b.name));
+        return `<details${q ? " open" : ""}><summary>${esc(gr)} <span>${it.length}</span></summary>${it.map(li).join("")}</details>`; }).join("")}</div>`;
+    } else body = `<div class="grid">${g.map(tile).join("")}</div>`;
+    return `<section class="shelf"><h3>${esc(c.label)}<span>${g.length} document${g.length > 1 ? "s" : ""}</span></h3>${body}</section>`;
+  }).join("");
+  const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
+  $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ».`;
+}
+$("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
+$("q").addEventListener("input", render);
+document.addEventListener("click", e => { const b = e.target.closest("[data-open]"); if (b) openDoc(b.dataset.open); });
+
+/* ---------- bannière ---------- */
+let bTimer = null;
+function renderBanner() {
+  const bs = [...liveRows("lidis"), ...liveRows("fournisseur")];
+  $("promo").classList.toggle("hidden", !bs.length || !index.length);
+  $("car").innerHTML = bs.map(b => {
+    const k = (b.type || "").toLowerCase() === "fournisseur" ? "fournisseur" : "lidis", u = safeLink(b.lien);
+    const inner = `<div class="k">${k === "lidis" ? "Info LIDIS" : "Partenaire fournisseur"}</div><h2>${esc(b.titre)}</h2>${b.texte ? `<p>${esc(b.texte)}</p>` : ""}`;
+    return u ? `<a class="slide ${k}" href="${esc(u)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="slide ${k}">${inner}</div>`;
+  }).join("");
+  $("dots").innerHTML = bs.length > 1 ? bs.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("") : "";
+  clearInterval(bTimer);
+  if (bs.length > 1 && !matchMedia("(prefers-reduced-motion:reduce)").matches) {
+    let i = 0; bTimer = setInterval(() => { i = (i + 1) % bs.length; const c = $("car"); c.scrollTo({ left: c.children[i].offsetLeft - c.offsetLeft, behavior: "smooth" }); }, 7000);
+  }
+}
+$("car").addEventListener("scroll", () => { const c = $("car"), i = Math.round(c.scrollLeft / Math.max(1, c.clientWidth)); [...$("dots").children].forEach((d, j) => d.classList.toggle("on", i === j)); }, { passive: true });
+
+/* ---------- pop-up nouveautés ---------- */
+function maybeNews(auto) {
+  const seen = +ls.get("seenAt") || Date.now() - C.newDays * DAY;
+  const fresh = index.filter(f => stamp(f) > (auto ? seen : Date.now() - C.newDays * DAY)).sort((a, b) => stamp(b) - stamp(a));
+  const msgs = liveRows("message"), key = msgs.map(m => m.titre + m.texte).join("|"), msgNew = msgs.length && key !== ls.get("seenMsg");
+  if (auto && !fresh.length && !msgNew) return;
+  if (!$("viewer").classList.contains("hidden")) return;
+  let h = msgs.map(m => `<div class="quote">${m.titre ? `<b>${esc(m.titre)}</b>` : ""}${esc(m.texte)}</div>`).join("");
+  h += fresh.length ? `<p><b>${fresh.length} nouveau${fresh.length > 1 ? "x" : ""} document${fresh.length > 1 ? "s" : ""}</b></p><ul class="nl">${fresh.slice(0, 30).map(f => `<li><button data-open="${esc(f.id)}">${esc(title(f.name))}<small>${esc(f.label)} · ${esc(fmtDay(stamp(f)))}</small></button></li>`).join("")}</ul>` : "<p>Aucun nouveau document cette semaine.</p>";
+  $("mBody").innerHTML = h; $("ov").classList.remove("hidden"); $("ok").focus();
+  $("ov").dataset.key = key;
+}
+function closeNews() { ls.set("seenAt", String(Date.now())); ls.set("seenMsg", $("ov").dataset.key || ""); $("ov").classList.add("hidden"); }
+$("ok").onclick = closeNews;
+$("mBody").addEventListener("click", e => { if (e.target.closest("[data-open]")) closeNews(); });
+$("newsBtn").onclick = () => maybeNews(false);
+
+/* ---------- lecteur PDF hors connexion ---------- */
+let vDoc = null, vZoom = 1, vObs = null, vRatio = 1.414, vRendered = new Map(), vUrl = null;
+async function openDoc(id) {
+  const f = index.find(x => x.id === id); if (!f) return;
+  const blob = have.has(id) ? await get("files", id) : null;
+  if (!blob) { alert2("Ce document n'est pas encore dans la tablette. Faites une mise à jour en Wi-Fi."); return; }
+  $("viewer").classList.remove("hidden"); $("vTitle").textContent = title(f.name); $("pages").innerHTML = '<p style="color:#fff;text-align:center">Ouverture…</p>';
+  document.body.style.overflow = "hidden"; vZoom = 1; history.pushState({ v: 1 }, "");
+  if (f.mime.startsWith("image/")) { vUrl = URL.createObjectURL(blob); $("pages").innerHTML = `<img src="${vUrl}" alt="" style="display:block;max-width:100%;margin:auto">`; $("vInfo").textContent = ""; return; }
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+    vDoc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+    const p1 = await vDoc.getPage(1), v = p1.getViewport({ scale: 1 }); vRatio = v.height / v.width;
+    $("vInfo").textContent = vDoc.numPages + " p.";
+    layout();
+  } catch (e) { $("pages").innerHTML = '<p style="color:#fff;text-align:center">Impossible d\'ouvrir ce document.</p>'; }
+}
+function layout() {
+  if (!vDoc) return;
+  const box = $("pages"), w = Math.min(box.clientWidth - 20, 1100) * vZoom, keepTop = box.scrollTop / Math.max(1, box.scrollHeight);
+  if (vObs) vObs.disconnect(); vRendered.clear();
+  box.innerHTML = Array.from({ length: vDoc.numPages }, (_, i) => `<div class="pg" data-p="${i + 1}" style="width:${w}px;height:${Math.round(w * vRatio)}px"><span class="n">${i + 1}</span></div>`).join("");
+  box.scrollTop = keepTop * box.scrollHeight;
+  vObs = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) drawPage(e.target); }, { root: box, rootMargin: "1200px 0px" });
+  for (const el of box.children) vObs.observe(el);
+}
+async function drawPage(el) {
+  const n = +el.dataset.p; if (vRendered.has(n) || !vDoc) return;
+  vRendered.set(n, true);
+  try {
+    const page = await vDoc.getPage(n), w = el.clientWidth, v0 = page.getViewport({ scale: 1 });
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), v = page.getViewport({ scale: w / v0.width * dpr });
+    el.style.height = Math.round(w * v0.height / v0.width) + "px";
+    const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
+    await page.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise;
+    if (!vRendered.has(n)) return;
+    el.innerHTML = ""; el.appendChild(cv);
+  } catch (e) { vRendered.delete(n); }
+  // Libère la mémoire des pages éloignées (gros catalogues)
+  if (vRendered.size > 10) {
+    const box = $("pages"), mid = box.scrollTop + box.clientHeight / 2;
+    const far = [...vRendered.keys()].map(k => [k, box.children[k - 1]]).sort((a, b) => Math.abs(b[1].offsetTop - mid) - Math.abs(a[1].offsetTop - mid));
+    for (const [k, node] of far.slice(0, vRendered.size - 10)) { vRendered.delete(k); node.innerHTML = `<span class="n">${k}</span>`; }
+  }
+}
+function closeViewer() {
+  $("viewer").classList.add("hidden"); document.body.style.overflow = "";
+  if (vObs) vObs.disconnect(); if (vDoc) vDoc.destroy(); vDoc = null; $("pages").innerHTML = "";
+  if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
+}
+// Bouton retour Android : ferme le document au lieu de quitter l'appli
+$("vClose").onclick = () => { if (history.state && history.state.v === 1) history.back(); else closeViewer(); };
+addEventListener("popstate", () => { if (!$("viewer").classList.contains("hidden")) closeViewer(); });
+$("zIn").onclick = () => { vZoom = Math.min(3, vZoom + 0.5); layout(); };
+$("zOut").onclick = () => { vZoom = Math.max(1, vZoom - 0.5); layout(); };
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (vDoc) layout(); }, 250); });
+addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("viewer").classList.contains("hidden")) closeViewer(); else if (!$("ov").classList.contains("hidden")) closeNews(); } });
+history.replaceState({ v: 0 }, "");
+function alert2(t) { $("mt").textContent = "Information"; $("mBody").innerHTML = `<p>${esc(t)}</p>`; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; }; }
+
+/* ---------- démarrage ---------- */
+function showMain() { $("hello").classList.add("hidden"); $("main").classList.remove("hidden"); $("syncBtn").classList.remove("hidden"); }
+function checkPrompt() {
+  const last = +ls.get("lastSync") || 0;
+  const due = Date.now() - last > C.syncEveryHours * 3600e3;
+  if (!due || !navigator.onLine || syncing || !index.length) return;
+  if (token && tokenExp > Date.now() + 60000) { sync(); return; }
+  $("promptTx").textContent = "Mise à jour quotidienne : touchez pour récupérer les derniers catalogues (en Wi-Fi de préférence).";
+  $("prompt").classList.remove("hidden");
+}
+$("syncBtn").onclick = sync; $("loginBtn").onclick = sync; $("promptBtn").onclick = sync;
+$("promptLater").onclick = () => $("prompt").classList.add("hidden");
+addEventListener("online", () => { $("state").textContent = stateText(); checkPrompt(); });
+addEventListener("offline", () => { $("state").textContent = stateText(); });
+
+(async () => {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  try { await openDb(); } catch (e) { $("hello").classList.remove("hidden"); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
+  index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
+  have = new Set(await keys("files")); await loadThumbs();
+  $("state").textContent = stateText();
+  if (!index.length) { $("hello").classList.remove("hidden"); if (!C.clientId) $("helloMsg").textContent = "Appli non configurée : l'ID client Google manque."; return; }
+  showMain(); render(); maybeNews(true); checkPrompt();
+})();
+})();

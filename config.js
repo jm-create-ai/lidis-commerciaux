@@ -1,0 +1,10 @@
+// Réglages de l'appli LIDIS Commerciaux.
+// clientId : l'ID client OAuth créé dans console.cloud.google.com (type Application Web).
+window.LIDIS_CONFIG = {
+  clientId: "",
+  driveId: "0AEfFJMap70CUUk9PVA",      // Drive partagé « Catalogue en cours »
+  sheetName: "Appli – Messages",       // Google Sheet du pop-up et de la bannière
+  domain: "lidis.fr",
+  syncEveryHours: 18,                  // proposer une mise à jour si la dernière date de plus de 18 h
+  newDays: 7                           // badge « Nouveau » pendant 7 jours
+};
