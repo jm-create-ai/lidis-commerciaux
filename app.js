@@ -28,7 +28,8 @@ const del = (store, k) => tx(store, "readwrite", s => s.delete(k));
 const keys = store => tx(store, "readonly", s => s.getAllKeys());
 
 /* ---------- état ---------- */
-let index = [], rows = [], have = new Set(), thumbs = new Map(), cat = "all", syncing = false;
+let index = [], rows = [], have = new Set(), thumbs = new Map(), banImgs = new Map(), cat = "all", syncing = false;
+const shown = f => !f.cat.startsWith("_");
 
 /* ---------- classement des fichiers ---------- */
 function classify(file, folders) {
@@ -41,6 +42,7 @@ function classify(file, folders) {
     return { cat: "catalogues", label: "Catalogues", order: 0, group: "" };
   }
   const top = chain[0].name.trim(), group = chain.slice(1).map(f => f.name.trim()).join(" · ");
+  if (/banni[eè]re/i.test(top)) return { cat: "_banners", label: "Bannières", order: 9, group: "" }; // visuels de la bannière, pas affichés en rayon
   if (/book/i.test(top)) return { cat: "books", label: "Books", order: 2, group };
   if (/offre/i.test(top)) return { cat: "offres", label: "Offres", order: 3, group: [top, group].filter(Boolean).join(" · ") };
   if (/fiche/i.test(top)) return { cat: "fiches", label: "Fiches techniques", order: 4, group: group || "Divers" };
@@ -165,7 +167,7 @@ async function makeThumbs() {
   if (!window.pdfjsLib) return;
   pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
   const done = new Set(await keys("thumbs"));
-  const need = index.filter(f => f.cat !== "fiches" && have.has(f.id) && !done.has(f.id));
+  const need = index.filter(f => f.cat !== "fiches" && shown(f) && have.has(f.id) && !done.has(f.id));
   let k = 0;
   for (const f of need) {
     progress(0.9 + 0.1 * k++ / need.length, `Préparation des aperçus ${k}/${need.length}`);
@@ -189,6 +191,11 @@ async function loadThumbs() {
   for (const u of thumbs.values()) URL.revokeObjectURL(u);
   thumbs.clear();
   for (const id of await keys("thumbs")) { const b = await get("thumbs", id); if (b) thumbs.set(id, URL.createObjectURL(b)); }
+  for (const u of banImgs.values()) URL.revokeObjectURL(u);
+  banImgs.clear();
+  for (const f of index.filter(f => f.cat === "_banners" && have.has(f.id))) {
+    const b = await get("files", f.id); if (b) banImgs.set(f.name.toLowerCase().replace(/\.(jpe?g|png)$/, ""), URL.createObjectURL(b));
+  }
 }
 
 /* ---------- Google Sheet : message et bannière ---------- */
@@ -223,7 +230,7 @@ function stateText() {
   return "À jour " + (today ? "aujourd'hui à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + fmtDay(t)) + (navigator.onLine ? "" : " · hors ligne");
 }
 function cats() {
-  const m = new Map(); for (const f of index) if (!m.has(f.cat)) m.set(f.cat, { cat: f.cat, label: f.label, order: f.order });
+  const m = new Map(); for (const f of index) if (shown(f) && !m.has(f.cat)) m.set(f.cat, { cat: f.cat, label: f.label, order: f.order });
   return [...m.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
 }
 function renderChips() {
@@ -241,7 +248,7 @@ function render() {
   renderChips(); renderBanner();
   const q = $("q").value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-  const list = index.filter(f => (cat === "all" || f.cat === cat) && (!q || norm(f.name + " " + f.group + " " + f.label).includes(q)));
+  const list = index.filter(f => shown(f) && (cat === "all" || f.cat === cat) && (!q || norm(f.name + " " + f.group + " " + f.label).includes(q)));
   if (!list.length) { $("shelves").innerHTML = `<div class="empty">${index.length ? "Aucun document ne correspond." : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>`; return; }
   $("shelves").innerHTML = cats().map(c => {
     let g = list.filter(f => f.cat === c.cat); if (!g.length) return "";
@@ -270,8 +277,11 @@ function renderBanner() {
   $("promo").classList.toggle("hidden", !bs.length || !index.length);
   $("car").innerHTML = bs.map(b => {
     const k = (b.type || "").toLowerCase() === "fournisseur" ? "fournisseur" : "lidis", u = safeLink(b.lien);
-    const inner = `<div class="k">${k === "lidis" ? "Info LIDIS" : "Partenaire fournisseur"}</div><h2>${esc(b.titre)}</h2>${b.texte ? `<p>${esc(b.texte)}</p>` : ""}`;
-    return u ? `<a class="slide ${k}" href="${esc(u)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="slide ${k}">${inner}</div>`;
+    const img = banImgs.get((b.image || "").toLowerCase().replace(/\.(jpe?g|png)$/, ""));
+    const inner = img ? `<img src="${img}" alt="${esc(b.titre)}">`
+      : `<div class="k">${k === "lidis" ? "Info LIDIS" : "Partenaire fournisseur"}</div><h2>${esc(b.titre)}</h2>${b.texte ? `<p>${esc(b.texte)}</p>` : ""}`;
+    const cls = `slide ${k}${img ? " pic" : ""}`;
+    return u ? `<a class="${cls}" href="${esc(u)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="${cls}">${inner}</div>`;
   }).join("");
   $("dots").innerHTML = bs.length > 1 ? bs.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("") : "";
   clearInterval(bTimer);
@@ -284,7 +294,7 @@ $("car").addEventListener("scroll", () => { const c = $("car"), i = Math.round(c
 /* ---------- pop-up nouveautés ---------- */
 function maybeNews(auto) {
   const seen = +ls.get("seenAt") || Date.now() - C.newDays * DAY;
-  const fresh = index.filter(f => stamp(f) > (auto ? seen : Date.now() - C.newDays * DAY)).sort((a, b) => stamp(b) - stamp(a));
+  const fresh = index.filter(f => shown(f) && stamp(f) > (auto ? seen : Date.now() - C.newDays * DAY)).sort((a, b) => stamp(b) - stamp(a));
   const msgs = liveRows("message"), key = msgs.map(m => m.titre + m.texte).join("|"), msgNew = msgs.length && key !== ls.get("seenMsg");
   if (auto && !fresh.length && !msgNew) return;
   if (!$("viewer").classList.contains("hidden")) return;
