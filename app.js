@@ -30,6 +30,9 @@ const keys = store => tx(store, "readonly", s => s.getAllKeys());
 /* ---------- état ---------- */
 let index = [], rows = [], have = new Set(), thumbs = new Map(), banImgs = new Map(), cat = "all", syncing = false;
 const shown = f => !f.cat.startsWith("_");
+// Libellés à l'affichage (s'appliquent aussi aux tablettes déjà synchronisées)
+const LABELS = { destockage: "Mise en avant" };
+const lab = f => LABELS[f.cat] || f.label;
 
 /* ---------- classement des fichiers ---------- */
 function classify(file, folders) {
@@ -39,7 +42,7 @@ function classify(file, folders) {
   const name = file.name;
   if (file.admin) return { cat: "_banners", label: "Bannières", order: 9, group: "" };
   if (!chain.length) {
-    if (/d[ée]stock/i.test(name)) return { cat: "destockage", label: "Déstockage", order: 1, group: "" };
+    if (/d[ée]stock/i.test(name)) return { cat: "destockage", label: "Mise en avant", order: 1, group: "" };
     return { cat: "catalogues", label: "Catalogues", order: 0, group: "" };
   }
   const top = chain[0].name.trim(), group = chain.slice(1).map(f => f.name.trim()).join(" · ");
@@ -240,7 +243,7 @@ function stateText() {
   return "À jour " + (today ? "aujourd'hui à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + fmtDay(t)) + (navigator.onLine ? "" : " · hors ligne");
 }
 function cats() {
-  const m = new Map(); for (const f of index) if (shown(f) && !m.has(f.cat)) m.set(f.cat, { cat: f.cat, label: f.label, order: f.order });
+  const m = new Map(); for (const f of index) if (shown(f) && !m.has(f.cat)) m.set(f.cat, { cat: f.cat, label: lab(f), order: f.order });
   return [...m.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
 }
 function renderChips() {
@@ -258,7 +261,7 @@ function render() {
   renderChips(); renderBanner();
   const q = $("q").value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-  const list = index.filter(f => shown(f) && (cat === "all" || f.cat === cat) && (!q || norm(f.name + " " + f.group + " " + f.label).includes(q)));
+  const list = index.filter(f => shown(f) && (cat === "all" || f.cat === cat) && (!q || norm(f.name + " " + f.group + " " + lab(f)).includes(q)));
   if (!list.length) { $("shelves").innerHTML = `<div class="empty">${index.length ? "Aucun document ne correspond." : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>`; return; }
   $("shelves").innerHTML = cats().map(c => {
     let g = list.filter(f => f.cat === c.cat); if (!g.length) return "";
@@ -281,7 +284,7 @@ $("q").addEventListener("input", render);
 document.addEventListener("click", e => { const b = e.target.closest("[data-open]"); if (b) openDoc(b.dataset.open); });
 
 /* ---------- bannière ---------- */
-let bTimer = null;
+let bTimer = null, bIdx = 0, bTouched = 0;
 function renderBanner() {
   const bs = [...liveRows("lidis"), ...liveRows("fournisseur")];
   $("promo").classList.toggle("hidden", !bs.length || !index.length);
@@ -294,11 +297,15 @@ function renderBanner() {
     return u ? `<a class="${cls}" href="${esc(u)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="${cls}">${inner}</div>`;
   }).join("");
   $("dots").innerHTML = bs.length > 1 ? bs.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("") : "";
-  clearInterval(bTimer);
-  if (bs.length > 1 && !matchMedia("(prefers-reduced-motion:reduce)").matches) {
-    let i = 0; bTimer = setInterval(() => { i = (i + 1) % bs.length; const c = $("car"); c.scrollTo({ left: c.children[i].offsetLeft - c.offsetLeft, behavior: "smooth" }); }, 7000);
-  }
+  clearInterval(bTimer); bIdx = 0;
+  if (bs.length > 1) bTimer = setInterval(() => {
+    if (Date.now() - bTouched < 8000 || document.hidden) return; // pause après un geste de l'utilisateur
+    const c = $("car"); if (!c.children.length) return;
+    bIdx = (Math.round(c.scrollLeft / Math.max(1, c.clientWidth)) + 1) % c.children.length;
+    c.scrollTo({ left: c.children[bIdx].offsetLeft - c.offsetLeft, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+  }, 5000);
 }
+for (const ev of ["touchstart", "pointerdown", "wheel"]) $("car").addEventListener(ev, () => { bTouched = Date.now(); }, { passive: true });
 $("car").addEventListener("scroll", () => { const c = $("car"), i = Math.round(c.scrollLeft / Math.max(1, c.clientWidth)); [...$("dots").children].forEach((d, j) => d.classList.toggle("on", i === j)); }, { passive: true });
 
 /* ---------- pop-up nouveautés ---------- */
@@ -309,7 +316,7 @@ function maybeNews(auto) {
   if (auto && !fresh.length && !msgNew) return;
   if (!$("viewer").classList.contains("hidden")) return;
   let h = msgs.map(m => `<div class="quote">${m.titre ? `<b>${esc(m.titre)}</b>` : ""}${esc(m.texte)}</div>`).join("");
-  h += fresh.length ? `<p><b>${fresh.length} nouveau${fresh.length > 1 ? "x" : ""} document${fresh.length > 1 ? "s" : ""}</b></p><ul class="nl">${fresh.slice(0, 30).map(f => `<li><button data-open="${esc(f.id)}">${esc(title(f.name))}<small>${esc(f.label)} · ${esc(fmtDay(stamp(f)))}</small></button></li>`).join("")}</ul>` : "<p>Aucun nouveau document cette semaine.</p>";
+  h += fresh.length ? `<p><b>${fresh.length} nouveau${fresh.length > 1 ? "x" : ""} document${fresh.length > 1 ? "s" : ""}</b></p><ul class="nl">${fresh.slice(0, 30).map(f => `<li><button data-open="${esc(f.id)}">${esc(title(f.name))}<small>${esc(lab(f))} · ${esc(fmtDay(stamp(f)))}</small></button></li>`).join("")}</ul>` : "<p>Aucun nouveau document cette semaine.</p>";
   $("mBody").innerHTML = h; $("ov").classList.remove("hidden"); $("ok").focus();
   $("ov").dataset.key = key;
 }
