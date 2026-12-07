@@ -8,7 +8,7 @@ window.LIDIS_CONFIG = {
   adminFolderId: "1RTOgdaWhUQoVQt9mmb6Cu4NmuwPaB-T1",
   sheetName: "Appli – Messages",
   domain: "lidis.fr",
-  trackUrl: "",                        // adresse du script Google « Suivi appli » (vide = pas de suivi)
+  trackUrl: "https://script.google.com/macros/s/AKfycbxPsqbGQIj9IPODm4Cn6LgwWC-Pw78pNDxpOxTKp8r5wVdwpWpK4CzYD_obg5es3umVYA/exec",                        // adresse du script Google « Suivi appli » (vide = pas de suivi)
   syncEveryHours: 18,                  // proposer une mise à jour si la dernière date de plus de 18 h
   newDays: 7                           // badge « Nouveau » pendant 7 jours
 };
