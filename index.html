@@ -112,13 +112,15 @@ body.onboard .bar{display:none}
 .hwrap{max-width:620px;margin:0 auto;padding:40px 22px;text-align:center}
 .hbrand img{height:64px;display:block;margin:0 auto}
 .hbrand small{display:block;font-size:15px;font-weight:500;letter-spacing:.02em;opacity:.8;margin-top:6px}
-.stack{position:relative;height:230px;margin:26px auto 18px;max-width:460px}
-.cv{position:absolute;top:20px;width:150px;height:200px;border-radius:12px;padding:14px;text-align:left;box-shadow:0 18px 40px rgba(0,0,0,.35);display:flex;flex-direction:column;justify-content:flex-end;color:#fff}
-.cv i{position:absolute;left:14px;right:14px;top:16px;height:6px;border-radius:3px;background:var(--gold)}
-.cv b{font-size:17px;font-weight:800;line-height:1.1}.cv span{font-size:13px;opacity:.85}
-.c1{left:0;background:#3f4fa0;transform:rotate(-10deg)}
-.c2{left:calc(50% - 75px);top:0;width:150px;background:#fff;color:var(--navy);transform:rotate(1deg);z-index:2}
-.c3{right:0;background:var(--claret);transform:rotate(9deg);align-items:flex-end;text-align:right}
+.stack{position:relative;height:240px;margin:26px auto 18px;max-width:460px}
+.cv{position:absolute;top:20px;width:150px;height:212px;border-radius:10px;overflow:hidden;background:#fff;box-shadow:0 18px 40px rgba(0,0,0,.4)}
+@media(max-width:460px){.stack{transform:scale(.8);transform-origin:top center;margin-bottom:-30px;width:400px;margin-left:50%;translate:-50% 0}}
+.cv img{width:100%;height:100%;object-fit:cover;object-position:top;display:block}
+.cv span{position:absolute;left:8px;bottom:8px;background:var(--navy);color:#fff;font-size:12px;font-weight:700;padding:3px 9px;border-radius:99px;border:1px solid rgba(255,255,255,.4)}
+.c1{left:0;transform:rotate(-9deg)}
+.c2{left:calc(50% - 75px);top:0;transform:rotate(1deg);z-index:2}
+.c3{right:0;transform:rotate(8deg)}
+.c3 span{left:auto;right:8px}
 .pill{position:absolute;z-index:3;left:50%;bottom:-6px;transform:translateX(-50%);background:var(--gold);color:var(--navy);font-weight:800;font-size:14px;padding:6px 14px;border-radius:99px;white-space:nowrap}
 .hello h1{font-size:clamp(28px,4.5vw,40px);line-height:1.1;margin:18px 0 10px;font-weight:800}
 .hello p{opacity:.9;margin:0 auto 18px;max-width:520px}
@@ -171,9 +173,9 @@ body.onboard .bar{display:none}
   <div class="hwrap">
     <div class="hbrand"><img src="logo-white.svg" alt="LIDIS"><small>Espace commercial</small></div>
     <div class="stack" aria-hidden="true">
-      <div class="cv c1"><i></i><b>Book</b><span>Saisonnier</span></div>
-      <div class="cv c2"><i></i><b>Catalogue</b><span>Fêtes 2026</span></div>
-      <div class="cv c3"><i></i><b>Mise en avant</b><span>Semaine 50</span></div>
+      <div class="cv c1"><img src="hello-book.jpg" alt=""><span>Book</span></div>
+      <div class="cv c2"><img src="hello-catalogue.jpg" alt=""><span>Catalogue</span></div>
+      <div class="cv c3"><img src="hello-avant.jpg" alt=""><span>Mise en avant</span></div>
     </div>
     <h1>Vos catalogues</h1>
     <p>Connectez-vous une fois avec votre compte LIDIS. L'appli télécharge les catalogues, books et offres dans la tablette, puis se met à jour chaque jour.</p>
