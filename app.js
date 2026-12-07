@@ -431,25 +431,83 @@ async function openDoc(id, page = 1) {
     vDoc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
     const p1 = await vDoc.getPage(1), v = p1.getViewport({ scale: 1 }); vRatio = v.height / v.width;
     layout();
-    if (vStart > 1) { const el = $("pages").children[vStart - 1]; if (el) $("pages").scrollTop = el.offsetTop - 10; }
+    if (vStart > 1) { const el = pgs()[vStart - 1]; if (el) $("pages").scrollTop = el.offsetTop; }
     showPage();
   } catch (e) { $("pages").innerHTML = '<p style="color:#fff;text-align:center">Impossible d\'ouvrir ce document.</p>'; }
 }
+// Les pages sont dans un conteneur #pgw, que le geste de zoom agrandit en direct avant le nouveau rendu.
+const pgs = () => { const w = $("pgw"); return w ? w.children : []; };
 function layout() {
   if (!vDoc) return;
   const box = $("pages"), w = Math.min(box.clientWidth - 20, 1100) * vZoom, keepTop = box.scrollTop / Math.max(1, box.scrollHeight);
   if (vObs) vObs.disconnect(); vRendered.clear();
-  box.innerHTML = Array.from({ length: vDoc.numPages }, (_, i) => `<div class="pg" data-p="${i + 1}" style="width:${w}px;height:${Math.round(w * vRatio)}px"><span class="n">${i + 1}</span></div>`).join("");
+  box.innerHTML = `<div id="pgw">${Array.from({ length: vDoc.numPages }, (_, i) => `<div class="pg" data-p="${i + 1}" style="width:${w}px;height:${Math.round(w * vRatio)}px"><span class="n">${i + 1}</span></div>`).join("")}</div>`;
   box.scrollTop = keepTop * box.scrollHeight;
-  vObs = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) drawPage(e.target); }, { root: box, rootMargin: "1200px 0px" });
-  for (const el of box.children) vObs.observe(el);
+  vObs = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) drawPage(e.target); }, { root: box, rootMargin: "1200px 600px" });
+  for (const el of pgs()) vObs.observe(el);
+}
+// Zoom sur un point de l'écran (x, y dans la zone de lecture) : ce point reste sous le doigt.
+function zoomTo(z, x, y) {
+  if (!vDoc) return;
+  const box = $("pages"); z = Math.max(1, Math.min(4, z));
+  if (x == null) { x = box.clientWidth / 2; y = box.clientHeight / 2; }
+  const fx = (box.scrollLeft + x) / Math.max(1, box.scrollWidth), fy = (box.scrollTop + y) / Math.max(1, box.scrollHeight);
+  vZoom = z; layout();
+  box.scrollLeft = fx * box.scrollWidth - x; box.scrollTop = fy * box.scrollHeight - y;
+}
+{
+  const box = $("pages"); let pinch = null, lastTap = 0, tapXY = null, moved = false;
+  const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  box.addEventListener("touchstart", e => {
+    moved = false;
+    if (e.touches.length === 2 && vDoc) {
+      const [a, b] = e.touches, r = box.getBoundingClientRect();
+      pinch = { d0: dist(a, b), x: (a.clientX + b.clientX) / 2 - r.left, y: (a.clientY + b.clientY) / 2 - r.top, s: 1 };
+      const w = $("pgw"); if (w) w.style.transformOrigin = `${box.scrollLeft + pinch.x}px ${box.scrollTop + pinch.y}px`;
+      e.preventDefault();
+    }
+  }, { passive: false });
+  box.addEventListener("touchmove", e => {
+    moved = true;
+    if (pinch && e.touches.length === 2) {
+      pinch.s = Math.max(1 / vZoom, Math.min(4 / vZoom, dist(e.touches[0], e.touches[1]) / pinch.d0));
+      const w = $("pgw"); if (w) w.style.transform = `scale(${pinch.s})`;
+      e.preventDefault();
+    }
+  }, { passive: false });
+  box.addEventListener("touchend", e => {
+    if (pinch && e.touches.length < 2) {
+      const w = $("pgw"); if (w) w.style.transform = "";
+      const p = pinch; pinch = null; if (Math.abs(p.s - 1) > 0.03) zoomTo(vZoom * p.s, p.x, p.y);
+      return;
+    }
+    // Double tape : zoom avant / retour
+    if (!moved && e.changedTouches.length === 1 && vDoc) {
+      const t = e.changedTouches[0], r = box.getBoundingClientRect(), x = t.clientX - r.left, y = t.clientY - r.top, now = Date.now();
+      if (now - lastTap < 320 && tapXY && Math.hypot(x - tapXY[0], y - tapXY[1]) < 40) { zoomTo(vZoom > 1.2 ? 1 : 2.5, x, y); lastTap = 0; }
+      else { lastTap = now; tapXY = [x, y]; }
+    }
+  });
+  // Pincement du pavé tactile sur ordinateur (Ctrl + molette)
+  let wz = null;
+  box.addEventListener("wheel", e => {
+    if (!e.ctrlKey || !vDoc) return;
+    e.preventDefault();
+    const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    wz = (wz || vZoom) * Math.exp(-e.deltaY * 0.01);
+    clearTimeout(box._wt); box._wt = setTimeout(() => { zoomTo(wz, x, y); wz = null; }, 120);
+  }, { passive: false });
+  // iPhone / iPad : empêche le zoom de toute la page pendant la lecture
+  for (const ev of ["gesturestart", "gesturechange"]) document.addEventListener(ev, e => { if (!$("viewer").classList.contains("hidden")) e.preventDefault(); }, { passive: false });
 }
 async function drawPage(el) {
   const n = +el.dataset.p; if (vRendered.has(n) || !vDoc) return;
   vRendered.set(n, true);
   try {
     const page = await vDoc.getPage(n), w = el.clientWidth, v0 = page.getViewport({ scale: 1 });
-    const dpr = Math.min(window.devicePixelRatio || 1, 2), v = page.getViewport({ scale: w / v0.width * dpr });
+    let sc = w / v0.width * Math.min(window.devicePixelRatio || 1, 2);
+    const area = v0.width * v0.height * sc * sc; if (area > 8e6) sc *= Math.sqrt(8e6 / area); // limite mémoire au fort zoom
+    const v = page.getViewport({ scale: sc });
     el.style.height = Math.round(w * v0.height / v0.width) + "px";
     const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
     await page.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise;
@@ -457,10 +515,11 @@ async function drawPage(el) {
     el.innerHTML = ""; el.appendChild(cv);
   } catch (e) { vRendered.delete(n); }
   // Libère la mémoire des pages éloignées (gros catalogues)
-  if (vRendered.size > 10) {
-    const box = $("pages"), mid = box.scrollTop + box.clientHeight / 2;
-    const far = [...vRendered.keys()].map(k => [k, box.children[k - 1]]).sort((a, b) => Math.abs(b[1].offsetTop - mid) - Math.abs(a[1].offsetTop - mid));
-    for (const [k, node] of far.slice(0, vRendered.size - 10)) { vRendered.delete(k); node.innerHTML = `<span class="n">${k}</span>`; }
+  const keep = vZoom > 1.5 ? 4 : 10;
+  if (vRendered.size > keep) {
+    const box = $("pages"), mid = box.scrollTop + box.clientHeight / 2, list = pgs();
+    const far = [...vRendered.keys()].map(k => [k, list[k - 1]]).filter(x => x[1]).sort((a, b) => Math.abs(b[1].offsetTop - mid) - Math.abs(a[1].offsetTop - mid));
+    for (const [k, node] of far.slice(0, vRendered.size - keep)) { vRendered.delete(k); node.innerHTML = `<span class="n">${k}</span>`; }
   }
 }
 function showPage() { if (vDoc) $("vInfo").textContent = `p. ${vCur} / ${vDoc.numPages}`; }
@@ -468,7 +527,7 @@ let sp; $("pages").addEventListener("scroll", () => {
   clearTimeout(sp); sp = setTimeout(() => {
     if (!vDoc || !vFile) return;
     const box = $("pages"), y = box.scrollTop + box.clientHeight / 3; let n = 1;
-    for (const el of box.children) { if (el.offsetTop <= y) n = +el.dataset.p || n; else break; }
+    for (const el of pgs()) { if (el.offsetTop <= y) n = +el.dataset.p || n; else break; }
     if (n !== vCur) { vCur = n; showPage(); ls.set("last", JSON.stringify({ id: vFile.id, page: n })); }
   }, 150);
 }, { passive: true });
@@ -499,8 +558,8 @@ function closeViewer() {
 // Bouton retour Android : ferme le document au lieu de quitter l'appli
 $("vClose").onclick = () => { if (history.state && history.state.v === 1) history.back(); else closeViewer(); };
 addEventListener("popstate", () => { if (!$("viewer").classList.contains("hidden")) closeViewer(); });
-$("zIn").onclick = () => { vZoom = Math.min(3, vZoom + 0.5); layout(); };
-$("zOut").onclick = () => { vZoom = Math.max(1, vZoom - 0.5); layout(); };
+$("zIn").onclick = () => zoomTo(vZoom + 0.5);
+$("zOut").onclick = () => zoomTo(vZoom - 0.5);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (vDoc) layout(); }, 250); });
 addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("viewer").classList.contains("hidden")) closeViewer(); else if (!$("ov").classList.contains("hidden")) closeNews(); } });
 history.replaceState({ v: 0 }, "");
