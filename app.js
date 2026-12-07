@@ -602,8 +602,7 @@ const CGU = `<div class="cgutxt">
 <h3>Usage professionnel</h3><p>L'app est réservée aux collaborateurs de LIDIS, pour leur activité commerciale. Elle s'utilise avec votre compte Google @lidis.fr.</p>
 <h3>Confidentialité des documents</h3><p>Les catalogues, books, offres et fiches techniques sont des documents internes. Ils ne doivent pas être transmis en dehors de LIDIS, sauf les pages partagées à un client avec le bouton « Partager », dans le cadre de votre activité.</p>
 <h3>Suivi d'utilisation</h3><p>Pour suivre l'adoption de l'outil, l'app enregistre avec votre adresse e-mail : les ouvertures de l'app, les mises à jour, les documents consultés, les pages partagées et le type d'appareil. Ces informations sont consultables uniquement par la direction commerciale et conservées 12 mois au plus.</p>
-<h3>Vos droits</h3><p>Vous pouvez demander l'accès à vos données ou poser toute question sur ce suivi auprès de la direction administrative et financière de LIDIS.</p>
-<h3>Accès au Drive</h3><p>L'app lit les fichiers du Drive « Catalogue en cours » en lecture seule. Elle ne peut ni modifier ni supprimer de fichier.</p></div>`;
+</div>`;
 const cguOk = () => !!ls.get("cguAccepted");
 $("cgu").checked = cguOk(); $("loginBtn").disabled = !cguOk();
 $("cgu").onchange = () => {
