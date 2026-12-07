@@ -22,7 +22,7 @@ function doPost(e) {
       try { journal.getRange(journal.getLastRow() + 1, 1, lignes.length, 6).setValues(lignes); }
       finally { verrou.releaseLock(); }
     }
-    try { rafraichirSiBesoin_(); } catch (e2) {}
+    try { rafraichir(); } catch (e2) {}
     return reponse_({ ok: true, n: ev.length });
   } catch (err) {
     return reponse_({ ok: false, error: String(err) });
@@ -59,8 +59,7 @@ function preparer() {
 
 /**
  * Calcule l'onglet Synthèse (30 derniers jours) directement en valeurs, sans formules :
- * aucune dépendance à la langue du fichier. Lancé à chaque envoi (au plus toutes les 10 min)
- * et, si vous le souhaitez, par un déclencheur horaire.
+ * aucune dépendance à la langue du fichier. Recalculé à chaque envoi des tablettes.
  */
 function rafraichir() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -97,12 +96,6 @@ function rafraichir() {
   s.getRange("G3:I3").setFontWeight("bold").setBackground("#2a336c").setFontColor("#ffffff");
   if (t1.length === 1) s.getRange("A4").setValue("Aucune donnée reçue pour le moment.");
   s.setFrozenRows(3); s.autoResizeColumns(1, 9);
-  PropertiesService.getScriptProperties().setProperty("derniereSynthese", String(Date.now()));
-}
-
-function rafraichirSiBesoin_() {
-  const der = Number(PropertiesService.getScriptProperties().getProperty("derniereSynthese") || 0);
-  if (Date.now() - der > 10 * 60000) rafraichir();
 }
 
 /** Efface les lignes de plus de CONSERVATION_MOIS mois. À planifier une fois par mois (Déclencheurs). */
