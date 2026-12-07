@@ -30,9 +30,7 @@ const keys = store => tx(store, "readonly", s => s.getAllKeys());
 /* ---------- état ---------- */
 let index = [], rows = [], have = new Set(), thumbs = new Map(), banImgs = new Map(), cat = "all", syncing = false, textCache = null;
 const nrm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
-// Favoris et dernier document : propres à chaque tablette
-const favs = new Set((() => { try { return JSON.parse(ls.get("favs") || "[]"); } catch (e) { return []; } })());
-function toggleFav(id) { favs.has(id) ? favs.delete(id) : favs.add(id); ls.set("favs", JSON.stringify([...favs])); }
+
 const shown = f => !f.cat.startsWith("_");
 // Libellés à l'affichage (s'appliquent aussi aux tablettes déjà synchronisées)
 const LABELS = { destockage: "Mise en avant" };
@@ -305,39 +303,32 @@ function cats() {
   return [...m.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
 }
 function renderChips() {
-  const nf = index.filter(f => favs.has(f.id) && shown(f)).length;
-  if (!nf && cat === "fav") cat = "all";
-  $("chips").innerHTML = [{ cat: "all", label: "Tout" }, ...(nf ? [{ cat: "fav", label: `★ Favoris (${nf})` }] : []), ...cats()].map(c => `<button data-c="${esc(c.cat)}" aria-pressed="${c.cat === cat}">${esc(c.label)}</button>`).join("");
+  $("chips").innerHTML = [{ cat: "all", label: "Tout" }, ...cats()].map(c => `<button data-c="${esc(c.cat)}" aria-pressed="${c.cat === cat}">${esc(c.label)}</button>`).join("");
 }
 function tile(f) {
   const kc = ["catalogues", "destockage", "books", "offres"].includes(f.cat) ? f.cat : "other";
   const th = thumbs.get(f.id);
-  return `<div class="tile k-${kc}" data-open="${esc(f.id)}" role="button" tabindex="0"><div class="cover">${th ? `<img src="${th}" alt="" loading="lazy">` : ICON}${isNew(f) ? '<span class="badge">Nouveau</span>' : ""}${favBtn(f)}${have.has(f.id) ? "" : '<span class="miss">Pas encore téléchargé</span>'}</div><div class="tx"><b>${esc(title(f.name))}</b><small>${f.group ? esc(f.group) + " · " : ""}${esc(fmtDay(stamp(f)))}</small></div></div>`;
+  return `<div class="tile k-${kc}" data-open="${esc(f.id)}" role="button" tabindex="0"><div class="cover">${th ? `<img src="${th}" alt="" loading="lazy">` : ICON}${isNew(f) ? '<span class="badge">Nouveau</span>' : ""}${have.has(f.id) ? "" : '<span class="miss">Pas encore téléchargé</span>'}</div><div class="tx"><b>${esc(title(f.name))}</b><small>${f.group ? esc(f.group) + " · " : ""}${esc(fmtDay(stamp(f)))}</small></div></div>`;
 }
-const favBtn = f => `<button class="fav${favs.has(f.id) ? " on" : ""}" data-fav="${esc(f.id)}" aria-pressed="${favs.has(f.id)}" aria-label="Favori">${favs.has(f.id) ? "★" : "☆"}</button>`;
 function hero(f) {
   const th = thumbs.get(f.id);
-  return `<div class="hero" data-open="${esc(f.id)}" role="button" tabindex="0"><div class="hcov">${th ? `<img src="${th}" alt="">` : ICON}</div><div class="htx"><span class="badge" style="position:static">${isNew(f) ? "Nouveau" : "À la une"}</span><h4>${esc(title(f.name))}</h4><small>Ajouté le ${esc(fmtDay(stamp(f)))}${have.has(f.id) ? "" : " · pas encore téléchargé"}</small><span class="go">Ouvrir le document</span></div>${favBtn(f)}</div>`;
+  return `<div class="hero" data-open="${esc(f.id)}" role="button" tabindex="0"><div class="hcov">${th ? `<img src="${th}" alt="">` : ICON}</div><div class="htx"><span class="badge" style="position:static">${isNew(f) ? "Nouveau" : "À la une"}</span><h4>${esc(title(f.name))}</h4><small>Ajouté le ${esc(fmtDay(stamp(f)))}${have.has(f.id) ? "" : " · pas encore téléchargé"}</small><span class="go">Ouvrir le document</span></div></div>`;
 }
 function li(f) {
-  return `<div class="li" data-open="${esc(f.id)}" role="button" tabindex="0"><span>${esc(title(f.name))}${isNew(f) ? ' <span class="badge" style="position:static">Nouveau</span>' : ""}</span><small>${have.has(f.id) ? mb(f.size) : "à télécharger"}</small>${favBtn(f)}</div>`;
+  return `<div class="li" data-open="${esc(f.id)}" role="button" tabindex="0"><span>${esc(title(f.name))}${isNew(f) ? ' <span class="badge" style="position:static">Nouveau</span>' : ""}</span><small>${have.has(f.id) ? mb(f.size) : "à télécharger"}</small></div>`;
 }
 function render() {
   renderChips(); renderBanner();
   const q = $("q").value.trim(), nq = nrm(q);
   const all = index.filter(f => shown(f));
-  const list = all.filter(f => (cat === "all" || cat === "fav" ? true : f.cat === cat) && (cat !== "fav" || favs.has(f.id)) && (!nq || nrm(f.name + " " + f.group + " " + lab(f)).includes(nq)));
+  const list = all.filter(f => (cat === "all" || f.cat === cat) && (!nq || nrm(f.name + " " + f.group + " " + lab(f)).includes(nq)));
   let top = "";
   if (!q && cat === "all") {
     let last = null; try { last = JSON.parse(ls.get("last") || "null"); } catch (e) {}
     const lf = last && index.find(f => f.id === last.id && have.has(f.id));
     if (lf) top += `<div class="resume" data-open="${esc(lf.id)}" data-page="${last.page || 1}" role="button" tabindex="0"><span class="k">Reprendre</span><b>${esc(title(lf.name))}</b><small>${last.page > 1 ? "page " + last.page : esc(lab(lf))}</small><span class="go">›</span></div>`;
-    const fv = all.filter(f => favs.has(f.id)).sort(byPin);
-    if (fv.length) top += `<section class="shelf"><h3>Mes favoris<span>${fv.length}</span></h3><div class="grid">${fv.map(tile).join("")}</div></section>`;
   }
-  let body = "";
-  if (cat === "fav") body = list.length ? `<section class="shelf"><h3>Mes favoris<span>${list.length}</span></h3><div class="grid">${list.sort(byPin).map(tile).join("")}</div></section>` : "";
-  else body = cats().map(c => {
+  const body = cats().map(c => {
     let g = list.filter(f => f.cat === c.cat); if (!g.length) return "";
     g.sort(byPin);
     let inner;
@@ -350,7 +341,7 @@ function render() {
     } else inner = `<div class="grid">${g.map(tile).join("")}</div>`;
     return `<section class="shelf feat-${c.cat === "destockage" ? 1 : 0}"><h3>${esc(c.label)}<span>${g.length} document${g.length > 1 ? "s" : ""}</span></h3>${inner}</section>`;
   }).join("");
-  const none = !list.length ? `<div class="empty">${index.length ? (q ? "Aucun titre ne correspond." : cat === "fav" ? "Aucun favori : touchez ☆ sur un document pour l'ajouter ici." : "Aucun document.") : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>` : "";
+  const none = !list.length ? `<div class="empty">${index.length ? (q ? "Aucun titre ne correspond." : "Aucun document.") : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>` : "";
   $("shelves").innerHTML = top + body + none + '<div id="textHits"></div>';
   if (nq.length >= 3) { $("textHits").innerHTML = '<p class="foot">Recherche dans le contenu…</p>'; searchText(q); }
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
@@ -359,8 +350,6 @@ function render() {
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
 let qt; $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(render, 250); });
 document.addEventListener("click", e => {
-  const fb = e.target.closest("[data-fav]");
-  if (fb) { e.stopPropagation(); toggleFav(fb.dataset.fav); if (!$("viewer").classList.contains("hidden")) syncFavBtn(); else render(); return; }
   const b = e.target.closest("[data-open]"); if (b) openDoc(b.dataset.open, +b.dataset.page || 1);
 });
 document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[data-open][role=button]")) { e.preventDefault(); openDoc(e.target.dataset.open, +e.target.dataset.page || 1); } });
@@ -409,13 +398,12 @@ $("newsBtn").onclick = () => maybeNews(false);
 
 /* ---------- lecteur PDF hors connexion ---------- */
 let vDoc = null, vZoom = 1, vObs = null, vRatio = 1.414, vRendered = new Map(), vUrl = null, vFile = null, vCur = 1, vStart = 1;
-function syncFavBtn() { const on = vFile && favs.has(vFile.id); $("vFav").textContent = on ? "★" : "☆"; $("vFav").setAttribute("aria-pressed", !!on); $("vFav").dataset.fav = vFile ? vFile.id : ""; }
 async function openDoc(id, page = 1) {
   const f = index.find(x => x.id === id); if (!f) return;
   const blob = have.has(id) ? await get("files", id) : null;
   if (!blob) { alert2("Ce document n'est pas encore dans la tablette. Faites une mise à jour en Wi-Fi."); return; }
   track("document", f);
-  vFile = f; vCur = vStart = page; syncFavBtn(); $("vShare").classList.toggle("hidden", f.mime.startsWith("image/"));
+  vFile = f; vCur = vStart = page; $("vShare").classList.toggle("hidden", f.mime.startsWith("image/"));
   ls.set("last", JSON.stringify({ id, page }));
   $("viewer").classList.remove("hidden"); $("vTitle").textContent = title(f.name); $("pages").innerHTML = '<p style="color:#fff;text-align:center">Ouverture…</p>';
   document.body.style.overflow = "hidden"; vZoom = 1; history.pushState({ v: 1 }, "");
@@ -484,8 +472,6 @@ $("vShare").onclick = async () => {
   } catch (e) { if (e && e.name !== "AbortError") alert2("Partage impossible sur cet appareil."); }
   $("vShare").disabled = false;
 };
-$("vNight").onclick = () => { const on = !$("pages").classList.contains("night"); $("pages").classList.toggle("night", on); ls.set("night", on ? "1" : ""); $("vNight").setAttribute("aria-pressed", on); };
-if (ls.get("night")) { $("pages").classList.add("night"); $("vNight").setAttribute("aria-pressed", "true"); }
 function closeViewer() {
   $("viewer").classList.add("hidden"); document.body.style.overflow = "";
   if (vObs) vObs.disconnect(); if (vDoc) vDoc.destroy(); vDoc = null; $("pages").innerHTML = "";
@@ -524,10 +510,6 @@ async function flushTrack() {
 }
 
 /* ---------- démarrage ---------- */
-/* thème clair / sombre */
-function applyTheme(t) { document.documentElement.dataset.theme = t; $("themeBtn").setAttribute("aria-label", t === "dark" ? "Passer en mode clair" : "Passer en mode sombre"); $("themeBtn").textContent = t === "dark" ? "☀" : "☾"; }
-applyTheme(ls.get("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-$("themeBtn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; ls.set("theme", t); applyTheme(t); };
 function showHello() { document.body.classList.add("onboard"); $("hello").classList.remove("hidden"); }
 function showMain() { document.body.classList.remove("onboard"); $("hello").classList.add("hidden"); $("main").classList.remove("hidden"); $("syncBtn").classList.remove("hidden"); }
 function checkPrompt() {
