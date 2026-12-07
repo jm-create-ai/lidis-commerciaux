@@ -78,7 +78,7 @@ function loadGis() {
 }
 async function getToken() {
   if (token && tokenExp > Date.now() + 60000) return token;
-  if (!C.clientId) throw new Error("Appli non configurée : l'ID client Google manque dans config.js.");
+  if (!C.clientId) throw new Error("App non configurée : l'ID client Google manque dans config.js.");
   await loadGis();
   return new Promise((ok, ko) => {
     const client = google.accounts.oauth2.initTokenClient({
@@ -555,7 +555,7 @@ function closeViewer() {
   if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
   vFile = null; render();
 }
-// Bouton retour Android : ferme le document au lieu de quitter l'appli
+// Bouton retour Android : ferme le document au lieu de quitter l'app
 $("vClose").onclick = () => { if (history.state && history.state.v === 1) history.back(); else closeViewer(); };
 addEventListener("popstate", () => { if (!$("viewer").classList.contains("hidden")) closeViewer(); });
 $("zIn").onclick = () => zoomTo(vZoom + 0.5);
@@ -599,11 +599,11 @@ function checkPrompt() {
 }
 /* conditions d'utilisation, à accepter avant la première connexion */
 const CGU = `<div class="cgutxt">
-<h3>Usage professionnel</h3><p>L'appli est réservée aux collaborateurs de LIDIS, pour leur activité commerciale. Elle s'utilise avec votre compte Google @lidis.fr.</p>
+<h3>Usage professionnel</h3><p>L'app est réservée aux collaborateurs de LIDIS, pour leur activité commerciale. Elle s'utilise avec votre compte Google @lidis.fr.</p>
 <h3>Confidentialité des documents</h3><p>Les catalogues, books, offres et fiches techniques sont des documents internes. Ils ne doivent pas être transmis en dehors de LIDIS, sauf les pages partagées à un client avec le bouton « Partager », dans le cadre de votre activité.</p>
-<h3>Suivi d'utilisation</h3><p>Pour suivre l'adoption de l'outil, l'appli enregistre avec votre adresse e-mail : les ouvertures de l'appli, les mises à jour, les documents consultés, les pages partagées et le type d'appareil. Ces informations sont consultables uniquement par la direction commerciale et conservées 12 mois au plus.</p>
+<h3>Suivi d'utilisation</h3><p>Pour suivre l'adoption de l'outil, l'app enregistre avec votre adresse e-mail : les ouvertures de l'app, les mises à jour, les documents consultés, les pages partagées et le type d'appareil. Ces informations sont consultables uniquement par la direction commerciale et conservées 12 mois au plus.</p>
 <h3>Vos droits</h3><p>Vous pouvez demander l'accès à vos données ou poser toute question sur ce suivi auprès de la direction administrative et financière de LIDIS.</p>
-<h3>Accès au Drive</h3><p>L'appli lit les fichiers du Drive « Catalogue en cours » en lecture seule. Elle ne peut ni modifier ni supprimer de fichier.</p></div>`;
+<h3>Accès au Drive</h3><p>L'app lit les fichiers du Drive « Catalogue en cours » en lecture seule. Elle ne peut ni modifier ni supprimer de fichier.</p></div>`;
 const cguOk = () => !!ls.get("cguAccepted");
 $("cgu").checked = cguOk(); $("loginBtn").disabled = !cguOk();
 $("cgu").onchange = () => {
@@ -626,7 +626,7 @@ addEventListener("offline", () => { $("state").textContent = stateText(); });
   index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
   have = new Set(await keys("files")); await loadThumbs();
   $("state").textContent = stateText();
-  if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "Appli non configurée : l'ID client Google manque."; return; }
+  if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "App non configurée : l'ID client Google manque."; return; }
   showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack();
 })();
 })();

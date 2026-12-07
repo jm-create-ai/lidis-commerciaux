@@ -1,5 +1,5 @@
 /**
- * Suivi d'utilisation de l'appli LIDIS Espace commercial.
+ * Suivi d'utilisation de l'app LIDIS Espace commercial.
  * À coller dans le Google Sheet « Suivi appli LIDIS » : Extensions > Apps Script.
  * Reçoit les actions envoyées par les tablettes et les ajoute à l'onglet « Journal ».
  * L'identité est vérifiée auprès de Google avec le jeton de la session : seul un compte @lidis.fr est accepté.
@@ -144,10 +144,10 @@ function recapHebdo() {
   const h2 = t => `<h2 style="color:#28346f;font-size:17px;margin:22px 0 4px">${t}</h2>`;
   let alertes = "";
   if (retard.length) alertes += `<li><b>Pas de mise à jour depuis plus de 3 jours :</b> ${retard.map(n => esc(n) + " (" + f(com[n].maj) + ")").join(", ")}</li>`;
-  if (inactifs.length) alertes += `<li><b>Aucune ouverture de l'appli cette semaine :</b> ${inactifs.map(esc).join(", ")}</li>`;
+  if (inactifs.length) alertes += `<li><b>Aucune ouverture de l'app cette semaine :</b> ${inactifs.map(esc).join(", ")}</li>`;
   const html = `<div style="font-family:Arial,sans-serif;color:#1d2338;max-width:680px">
     <div style="background:#28346f;color:#fff;padding:16px 20px;border-bottom:4px solid #f3b509;border-radius:8px 8px 0 0">
-      <div style="font-size:20px;font-weight:bold">Appli LIDIS · récapitulatif de la semaine</div>
+      <div style="font-size:20px;font-weight:bold">App LIDIS · récapitulatif de la semaine</div>
       <div style="opacity:.85;font-size:14px">Du ${Utilities.formatDate(d7, tz, "dd/MM")} au ${Utilities.formatDate(now, tz, "dd/MM/yyyy")}</div></div>
     <p style="font-size:15px"><b>${actifs.length}</b> commercial(aux) actif(s) sur ${noms.length} suivi(s) ·
       <b>${actifs.reduce((s, n) => s + com[n].doc, 0)}</b> documents consultés · <b>${actifs.reduce((s, n) => s + com[n].part, 0)}</b> pages partagées.</p>
@@ -156,7 +156,7 @@ function recapHebdo() {
     ${h2("Documents les plus consultés")}${table(["Document", "Consultations"], top.map(k => [esc(k), docs[k]]))}
     ${h2("Pages partagées aux clients")}${table(["Page", "Partages"], topP.map(k => [esc(k), partages[k]]))}
     <p style="font-size:12px;color:#5d6584">Détail complet : <a href="${ss.getUrl()}">Sheet Suivi appli LIDIS</a>.</p></div>`;
-  MailApp.sendEmail({ to: DESTINATAIRES, subject: "Appli LIDIS · récap semaine du " + Utilities.formatDate(d7, tz, "dd/MM"), htmlBody: html });
+  MailApp.sendEmail({ to: DESTINATAIRES, subject: "App LIDIS · récap semaine du " + Utilities.formatDate(d7, tz, "dd/MM"), htmlBody: html });
 }
 
 /** À lancer une fois : programme le récap chaque lundi à 7 h et la purge le 1er de chaque mois. */
