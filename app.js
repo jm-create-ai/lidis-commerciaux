@@ -115,6 +115,7 @@ function progress(frac, text) {
 async function sync() {
   if (syncing) return; syncing = true;
   $("prompt").classList.add("hidden"); $("syncBtn").disabled = true;
+  $("loginBtn").disabled = true; $("loginBtn").textContent = "Connexion en cours…"; $("helloMsg").textContent = "";
   try {
     progress(0, "Connexion…");
     await getToken();
@@ -155,13 +156,17 @@ async function sync() {
       } catch (e) { sheetErr = "Messages illisibles (" + (e.message || "erreur") + ")"; }
     }
     ls.set("msgState", sheetErr || `Messages et bannière à jour (${rows.length} lignes)`);
-    render(); // bannière et messages visibles tout de suite, même pendant les téléchargements
-
     // Ce qui a changé
     const old = new Map(index.map(f => [f.id, f])), stored = new Set(await keys("files"));
     const todo = docs.filter(f => !stored.has(f.id) || !old.has(f.id) || old.get(f.id).md5 !== f.md5);
     const keep = new Set(docs.map(f => f.id));
-    for (const id of stored) if (!keep.has(id)) { await del("files", id); await del("thumbs", id); }
+    for (const id of stored) if (!keep.has(id)) { await del("files", id); await del("thumbs", id); have.delete(id); }
+    for (const f of todo) if (stored.has(f.id)) { await del("files", f.id); have.delete(f.id); } // version modifiée : l'ancienne n'est plus valable
+
+    // La liste est enregistrée tout de suite : l'écran principal s'affiche, avec la barre d'avancement,
+    // et une coupure (app fermée, tablette en veille) reprend là où elle s'est arrêtée.
+    index = docs; await put("meta", "index", index);
+    showMain(); render();
 
     // Téléchargements, 3 à la fois, les plus utiles d'abord
     todo.sort((a, b) => ord(a) - ord(b) || stamp(b) - stamp(a));
@@ -174,13 +179,13 @@ async function sync() {
         try {
           const blob = await api("/files/" + f.id + "?alt=media&supportsAllDrives=true", "blob", k => { done += k; tick(); });
           await put("files", f.id, blob); await del("thumbs", f.id); have.add(f.id);
+          if (n % 5 === 0) render();
         } catch (e) { fails++; if (/Session expirée/.test(e.message)) throw e; }
         n++; tick();
       }
     };
     await Promise.all([worker(), worker(), worker()]);
 
-    index = docs; await put("meta", "index", index);
     ls.set("lastSync", String(Date.now()));
     track("mise à jour", null, todo.length + " fichier(s) téléchargé(s)");
     have = new Set(await keys("files"));
@@ -191,8 +196,11 @@ async function sync() {
     showMain(); maybeNews(true); flushTrack();
   } catch (e) {
     progress(null, e.message || "Échec de la mise à jour");
-    if (!index.length) { $("helloMsg").textContent = e.message || "Échec de la connexion."; }
-  } finally { syncing = false; $("syncBtn").disabled = false; }
+    if (!index.length) { showHello(); $("helloMsg").textContent = e.message || "Échec de la connexion."; }
+  } finally {
+    syncing = false; $("syncBtn").disabled = false;
+    $("loginBtn").textContent = "Se connecter avec Google"; $("loginBtn").disabled = !$("cgu").checked;
+  }
 }
 
 /* ---------- aperçus de couverture ---------- */
@@ -605,6 +613,8 @@ const CGU = `<div class="cgutxt">
 </div>`;
 const cguOk = () => !!ls.get("cguAccepted");
 $("cgu").checked = cguOk(); $("loginBtn").disabled = !cguOk();
+// Le navigateur peut recocher la case tout seul en revenant sur la page : on suit l'état réel de la case.
+addEventListener("pageshow", () => { if (!syncing) $("loginBtn").disabled = !$("cgu").checked; });
 $("cgu").onchange = () => {
   $("loginBtn").disabled = !$("cgu").checked;
   if ($("cgu").checked) { ls.set("cguAccepted", new Date().toISOString()); track("conditions acceptées"); } else ls.set("cguAccepted", "");
@@ -614,7 +624,7 @@ $("cguLink").onclick = e => {
   $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
   $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; };
 };
-$("syncBtn").onclick = sync; $("loginBtn").onclick = () => { if (cguOk()) sync(); }; $("promptBtn").onclick = sync;
+$("syncBtn").onclick = sync; $("loginBtn").onclick = () => { if ($("cgu").checked) { if (!cguOk()) ls.set("cguAccepted", new Date().toISOString()); sync(); } }; $("promptBtn").onclick = sync;
 $("promptLater").onclick = () => $("prompt").classList.add("hidden");
 addEventListener("online", () => { $("state").textContent = stateText(); checkPrompt(); });
 addEventListener("offline", () => { $("state").textContent = stateText(); });
