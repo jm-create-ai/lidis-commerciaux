@@ -124,6 +124,11 @@ body.onboard .bar{display:none}
 .pill{position:absolute;z-index:3;left:50%;bottom:-6px;transform:translateX(-50%);background:var(--gold);color:var(--navy);font-weight:800;font-size:14px;padding:6px 14px;border-radius:99px;white-space:nowrap}
 .hello h1{font-size:clamp(28px,4.5vw,40px);line-height:1.1;margin:18px 0 10px;font-weight:800}
 .hello p{opacity:.9;margin:0 auto 18px;max-width:520px}
+.cgu{display:flex;gap:12px;align-items:flex-start;justify-content:center;text-align:left;max-width:460px;margin:0 auto 16px;font-size:15px;cursor:pointer}
+.cgu input{width:24px;height:24px;flex:none;margin:0;accent-color:var(--gold);cursor:pointer}
+.cgu a{color:var(--gold);font-weight:700}
+.big:disabled{opacity:.45;cursor:not-allowed}
+.cgutxt h3{color:var(--navy);margin:16px 0 4px;font-size:16px}.cgutxt p,.cgutxt li{font-size:15px;margin:4px 0}
 .big{min-height:56px;font-size:18px;padding:0 28px;background:#fff;color:var(--navy);border-color:#fff}
 .hnotes{list-style:none;padding:0;margin:22px auto 0;max-width:520px;font-size:14px;opacity:.85;display:grid;gap:8px}
 .hmsg{color:var(--gold);font-weight:700;margin-top:14px}
@@ -180,7 +185,8 @@ body.onboard .bar{display:none}
     </div>
     <h1>Vos catalogues</h1>
     <p>Connectez-vous une fois avec votre compte LIDIS. L'appli télécharge les catalogues, books et offres dans la tablette, puis se met à jour chaque jour.</p>
-    <button class="primary big" id="loginBtn">Se connecter avec Google</button>
+    <label class="cgu"><input type="checkbox" id="cgu"> <span>J'ai lu et j'accepte les <a href="#" id="cguLink">conditions d'utilisation</a> de l'appli.</span></label>
+    <button class="primary big" id="loginBtn" disabled>Se connecter avec Google</button>
     <ul class="hnotes">
       <li><b>En Wi-Fi :</b> le premier téléchargement pèse environ 1 Go.</li>
       <li>L'appli enregistre, avec votre compte, ses ouvertures et les documents consultés, pour suivre son utilisation. Ces informations ne sont consultables que par la direction commerciale.</li>

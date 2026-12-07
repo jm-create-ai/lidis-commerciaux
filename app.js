@@ -597,7 +597,25 @@ function checkPrompt() {
   $("promptTx").textContent = "Mise à jour quotidienne : touchez pour récupérer les derniers catalogues (en Wi-Fi de préférence).";
   $("prompt").classList.remove("hidden");
 }
-$("syncBtn").onclick = sync; $("loginBtn").onclick = sync; $("promptBtn").onclick = sync;
+/* conditions d'utilisation, à accepter avant la première connexion */
+const CGU = `<div class="cgutxt">
+<h3>Usage professionnel</h3><p>L'appli est réservée aux collaborateurs de LIDIS, pour leur activité commerciale. Elle s'utilise avec votre compte Google @lidis.fr.</p>
+<h3>Confidentialité des documents</h3><p>Les catalogues, books, offres et fiches techniques sont des documents internes. Ils ne doivent pas être transmis en dehors de LIDIS, sauf les pages partagées à un client avec le bouton « Partager », dans le cadre de votre activité.</p>
+<h3>Suivi d'utilisation</h3><p>Pour suivre l'adoption de l'outil, l'appli enregistre avec votre adresse e-mail : les ouvertures de l'appli, les mises à jour, les documents consultés, les pages partagées et le type d'appareil. Ces informations sont consultables uniquement par la direction commerciale et conservées 12 mois au plus.</p>
+<h3>Vos droits</h3><p>Vous pouvez demander l'accès à vos données ou poser toute question sur ce suivi auprès de la direction administrative et financière de LIDIS.</p>
+<h3>Accès au Drive</h3><p>L'appli lit les fichiers du Drive « Catalogue en cours » en lecture seule. Elle ne peut ni modifier ni supprimer de fichier.</p></div>`;
+const cguOk = () => !!ls.get("cguAccepted");
+$("cgu").checked = cguOk(); $("loginBtn").disabled = !cguOk();
+$("cgu").onchange = () => {
+  $("loginBtn").disabled = !$("cgu").checked;
+  if ($("cgu").checked) { ls.set("cguAccepted", new Date().toISOString()); track("conditions acceptées"); } else ls.set("cguAccepted", "");
+};
+$("cguLink").onclick = e => {
+  e.preventDefault(); $("mt").textContent = "Conditions d'utilisation"; $("mBody").innerHTML = CGU; $("ov").dataset.key = ls.get("seenMsg") || "";
+  $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
+  $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; };
+};
+$("syncBtn").onclick = sync; $("loginBtn").onclick = () => { if (cguOk()) sync(); }; $("promptBtn").onclick = sync;
 $("promptLater").onclick = () => $("prompt").classList.add("hidden");
 addEventListener("online", () => { $("state").textContent = stateText(); checkPrompt(); });
 addEventListener("offline", () => { $("state").textContent = stateText(); });
