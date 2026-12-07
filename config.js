@@ -7,6 +7,7 @@ window.LIDIS_CONFIG = {
   // contient le Google Sheet du pop-up et de la bannière, et les visuels de bannière.
   adminFolderId: "1RTOgdaWhUQoVQt9mmb6Cu4NmuwPaB-T1",
   sheetName: "Appli – Messages",
+  sheetId: "14MDMKWNH27y0KEAcOEbE1cp_DRebNoLzUeiDJAVkBFs", // le Google Sheet lui-même (lu directement par son identifiant)
   domain: "lidis.fr",
   trackUrl: "https://script.google.com/macros/s/AKfycbxPsqbGQIj9IPODm4Cn6LgwWC-Pw78pNDxpOxTKp8r5wVdwpWpK4CzYD_obg5es3umVYA/exec",                        // adresse du script Google « Suivi appli » (vide = pas de suivi)
   syncEveryHours: 18,                  // proposer une mise à jour si la dernière date de plus de 18 h

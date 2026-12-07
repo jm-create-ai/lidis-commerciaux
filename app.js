@@ -133,7 +133,7 @@ async function sync() {
           pageSize: "200", fields: "files(id,name,mimeType,size,md5Checksum,modifiedTime,createdTime)" });
         const r = await api("/files?" + q);
         for (const f of r.files) all.push({ ...f, parents: ["__admin"], admin: true });
-      } catch (e) {}
+      } catch (e) { ls.set("msgState", "Dossier d'administration illisible (" + (e.message || "erreur") + ")"); }
     }
     const folders = {}; for (const f of all) if (f.mimeType === "application/vnd.google-apps.folder") folders[f.id] = f;
     const docs = all.filter(f => f.mimeType === "application/pdf" || /^image\/(jpeg|png)$/.test(f.mimeType)).map(f => ({
@@ -141,8 +141,18 @@ async function sync() {
       created: f.createdTime, modified: f.modifiedTime, ...classify(f, folders) }));
 
     // Message et bannière depuis le Google Sheet
-    const sheet = [...all].sort((x, y) => (y.admin ? 1 : 0) - (x.admin ? 1 : 0)).find(f => f.mimeType === "application/vnd.google-apps.spreadsheet" && f.name.trim().toLowerCase() === C.sheetName.toLowerCase());
-    if (sheet) { try { rows = parseCsv(await api("/files/" + sheet.id + "/export?mimeType=text%2Fcsv", "text")); await put("meta", "rows", rows); } catch (e) {} }
+    // On lit d'abord le Sheet par son identifiant, sinon on le cherche par son nom.
+    const found = [...all].sort((x, y) => (y.admin ? 1 : 0) - (x.admin ? 1 : 0)).find(f => f.mimeType === "application/vnd.google-apps.spreadsheet" && f.name.trim().toLowerCase() === C.sheetName.toLowerCase());
+    const sheetIds = [...new Set([C.sheetId, found && found.id].filter(Boolean))];
+    let sheetErr = "Google Sheet des messages introuvable";
+    for (const id of sheetIds) {
+      try {
+        rows = parseCsv(await api("/files/" + id + "/export?mimeType=text%2Fcsv", "text"));
+        await put("meta", "rows", rows); sheetErr = ""; break;
+      } catch (e) { sheetErr = "Messages illisibles (" + (e.message || "erreur") + ")"; }
+    }
+    ls.set("msgState", sheetErr || `Messages et bannière à jour (${rows.length} lignes)`);
+    render(); // bannière et messages visibles tout de suite, même pendant les téléchargements
 
     // Ce qui a changé
     const old = new Map(index.map(f => [f.id, f])), stored = new Set(await keys("files"));
@@ -345,7 +355,7 @@ function render() {
   $("shelves").innerHTML = top + body + none + '<div id="textHits"></div>';
   if (nq.length >= 3) { $("textHits").innerHTML = '<p class="foot">Recherche dans le contenu…</p>'; searchText(q); }
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
-  $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ».`;
+  $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""}`;
 }
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
 let qt; $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(render, 250); });
@@ -387,8 +397,12 @@ function maybeNews(auto) {
   if (auto && !fresh.length && !msgNew) return;
   if (!$("viewer").classList.contains("hidden")) return;
   let h = msgs.map(m => `<div class="quote">${m.titre ? `<b>${esc(m.titre)}</b>` : ""}${esc(m.texte)}</div>`).join("");
-  h += fresh.length ? `<p><b>${fresh.length} nouveau${fresh.length > 1 ? "x" : ""} document${fresh.length > 1 ? "s" : ""}</b></p><ul class="nl">${fresh.slice(0, 30).map(f => `<li><button data-open="${esc(f.id)}">${esc(title(f.name))}<small>${esc(lab(f))} · ${esc(fmtDay(stamp(f)))}</small></button></li>`).join("")}</ul>` : "<p>Aucun nouveau document cette semaine.</p>";
-  $("mBody").innerHTML = h; $("ov").classList.remove("hidden"); $("ok").focus();
+  const item = f => `<li><button data-open="${esc(f.id)}">${esc(title(f.name))}<small>${esc(lab(f))} · ${esc(fmtDay(stamp(f)))}</small></button></li>`;
+  h += fresh.length ? `<p><b>${fresh.length} nouveau${fresh.length > 1 ? "x" : ""} document${fresh.length > 1 ? "s" : ""}</b></p><ul class="nl">${fresh.slice(0, 5).map(item).join("")}</ul>`
+    + (fresh.length > 5 ? `<details class="more"><summary>Voir les ${fresh.length - 5} autres</summary><ul class="nl">${fresh.slice(5, 40).map(item).join("")}</ul></details>` : "")
+    : (msgs.length ? "" : "<p>Aucun nouveau document cette semaine.</p>");
+  $("mBody").innerHTML = h; $("ov").classList.remove("hidden");
+  document.querySelector(".modal").scrollTop = 0; $("ok").focus({ preventScroll: true });
   $("ov").dataset.key = key;
 }
 function closeNews() { ls.set("seenAt", String(Date.now())); ls.set("seenMsg", $("ov").dataset.key || ""); $("ov").classList.add("hidden"); }
