@@ -31,7 +31,10 @@ const keys = store => tx(store, "readonly", s => s.getAllKeys());
 let index = [], rows = [], have = new Set(), thumbs = new Map(), banImgs = new Map(), cat = "all", syncing = false, textCache = null;
 const nrm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
 
-const shown = f => !f.cat.startsWith("_");
+// Mise en avant : seule la dernière (ou celle placée en tête par l'admin) est affichée, les précédentes sont masquées partout
+let oldDest = new Set();
+function computeOld() { const d = index.filter(f => f.cat === "destockage").sort(byPin); oldDest = new Set(d.slice(1).map(f => f.id)); }
+const shown = f => !f.cat.startsWith("_") && !oldDest.has(f.id);
 // Libellés à l'affichage (s'appliquent aussi aux tablettes déjà synchronisées)
 const LABELS = { destockage: "Mise en avant" };
 const lab = f => LABELS[f.cat] || f.label;
@@ -328,7 +331,7 @@ function li(f) {
   return `<div class="li" data-open="${esc(f.id)}" role="button" tabindex="0"><span>${esc(title(f.name))}${isNew(f) ? ' <span class="badge" style="position:static">Nouveau</span>' : ""}</span><small>${have.has(f.id) ? mb(f.size) : "à télécharger"}</small></div>`;
 }
 function render() {
-  renderChips(); renderBanner();
+  computeOld(); renderChips(); renderBanner();
   const q = $("q").value.trim(), nq = nrm(q);
   const all = index.filter(f => shown(f));
   const list = all.filter(f => (cat === "all" || f.cat === cat) && (!nq || nrm(f.name + " " + f.group + " " + lab(f)).includes(nq)));
@@ -343,7 +346,7 @@ function render() {
     g.sort(byPin);
     let inner;
     if (c.cat === "destockage" && !q) {
-      inner = hero(g[0]) + (g.length > 1 ? `<details class="older"><summary>Semaines précédentes (${g.length - 1})</summary><div class="grid">${g.slice(1).map(tile).join("")}</div></details>` : "");
+      inner = hero(g[0]);
     } else if (c.cat === "fiches") {
       const groups = [...new Set(g.map(f => f.group))].sort((a, b) => a.localeCompare(b));
       inner = `<div class="list">${groups.map(gr => { const it = g.filter(f => f.group === gr).sort((a, b) => a.name.localeCompare(b.name));
@@ -391,6 +394,7 @@ $("car").addEventListener("scroll", () => { const c = $("car"), i = Math.round(c
 
 /* ---------- pop-up nouveautés ---------- */
 function maybeNews(auto) {
+  computeOld();
   const seen = +ls.get("seenAt") || Date.now() - C.newDays * DAY;
   const fresh = index.filter(f => shown(f) && stamp(f) > (auto ? seen : Date.now() - C.newDays * DAY)).sort((a, b) => stamp(b) - stamp(a));
   const msgs = liveRows("message"), key = msgs.map(m => m.titre + m.texte).join("|"), msgNew = msgs.length && key !== ls.get("seenMsg");
