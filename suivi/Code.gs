@@ -6,6 +6,8 @@
  */
 const DOMAINE = "lidis.fr";
 const CONSERVATION_MOIS = 12; // les lignes plus anciennes sont effacées par purger()
+// Destinataires du récapitulatif du lundi (séparés par des virgules). Ajoutez l'adresse de Julien.
+const DESTINATAIRES = "jmherve@lidis.fr";
 
 function doPost(e) {
   try {
@@ -106,4 +108,60 @@ function purger() {
   const dates = j.getRange(2, 1, j.getLastRow() - 1, 1).getValues();
   let n = 0; while (n < dates.length && dates[n][0] < limite) n++;
   if (n) j.deleteRows(2, n);
+}
+
+/**
+ * Récapitulatif envoyé chaque lundi matin : activité de la semaine écoulée par commercial,
+ * documents les plus consultés, pages partagées, et alertes (tablette pas à jour, commercial inactif).
+ */
+function recapHebdo() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone();
+  const j = preparer();
+  const data = j.getLastRow() > 1 ? j.getRange(2, 1, j.getLastRow() - 1, 6).getValues() : [];
+  const now = new Date(), d7 = new Date(now - 7 * 864e5), d60 = new Date(now - 60 * 864e5), d3 = new Date(now - 3 * 864e5);
+  const com = {}, docs = {}, partages = {};
+  for (const [date, c, evt, doc, rub] of data) {
+    if (!(date instanceof Date) || !c || date < d60) continue;
+    const x = com[c] || (com[c] = { ouv: 0, doc: 0, part: 0, maj: null, vu: null });
+    if (evt === "mise à jour" && (!x.maj || date > x.maj)) x.maj = date;
+    if (!x.vu || date > x.vu) x.vu = date;
+    if (date < d7) continue;
+    if (evt === "ouverture") x.ouv++;
+    if (evt === "document") { x.doc++; const k = doc + " (" + rub + ")"; docs[k] = (docs[k] || 0) + 1; }
+    if (evt === "partage") { x.part++; partages[doc] = (partages[doc] || 0) + 1; }
+  }
+  const f = d => d ? Utilities.formatDate(d, tz, "dd/MM 'à' HH:mm") : "jamais";
+  const noms = Object.keys(com).sort((a, b) => com[b].ouv - com[a].ouv || a.localeCompare(b));
+  const actifs = noms.filter(n => com[n].ouv > 0);
+  const inactifs = noms.filter(n => com[n].ouv === 0);
+  const retard = noms.filter(n => !com[n].maj || com[n].maj < d3);
+  const top = Object.keys(docs).sort((a, b) => docs[b] - docs[a]).slice(0, 10);
+  const topP = Object.keys(partages).sort((a, b) => partages[b] - partages[a]).slice(0, 10);
+  const td = "padding:6px 10px;border-bottom:1px solid #e3e6f2;";
+  const th = "padding:8px 10px;background:#28346f;color:#fff;text-align:left;";
+  const table = (head, rows) => rows.length ? `<table style="border-collapse:collapse;width:100%;font-size:14px;margin:6px 0 18px"><tr>${head.map(h => `<th style="${th}">${h}</th>`).join("")}</tr>${rows.map(r => `<tr>${r.map(v => `<td style="${td}">${v}</td>`).join("")}</tr>`).join("")}</table>` : `<p style="color:#5d6584">Rien cette semaine.</p>`;
+  const esc = v => String(v).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const h2 = t => `<h2 style="color:#28346f;font-size:17px;margin:22px 0 4px">${t}</h2>`;
+  let alertes = "";
+  if (retard.length) alertes += `<li><b>Pas de mise à jour depuis plus de 3 jours :</b> ${retard.map(n => esc(n) + " (" + f(com[n].maj) + ")").join(", ")}</li>`;
+  if (inactifs.length) alertes += `<li><b>Aucune ouverture de l'appli cette semaine :</b> ${inactifs.map(esc).join(", ")}</li>`;
+  const html = `<div style="font-family:Arial,sans-serif;color:#1d2338;max-width:680px">
+    <div style="background:#28346f;color:#fff;padding:16px 20px;border-bottom:4px solid #f3b509;border-radius:8px 8px 0 0">
+      <div style="font-size:20px;font-weight:bold">Appli LIDIS · récapitulatif de la semaine</div>
+      <div style="opacity:.85;font-size:14px">Du ${Utilities.formatDate(d7, tz, "dd/MM")} au ${Utilities.formatDate(now, tz, "dd/MM/yyyy")}</div></div>
+    <p style="font-size:15px"><b>${actifs.length}</b> commercial(aux) actif(s) sur ${noms.length} suivi(s) ·
+      <b>${actifs.reduce((s, n) => s + com[n].doc, 0)}</b> documents consultés · <b>${actifs.reduce((s, n) => s + com[n].part, 0)}</b> pages partagées.</p>
+    ${alertes ? h2("À surveiller") + `<ul style="font-size:14px;line-height:1.5">${alertes}</ul>` : ""}
+    ${h2("Par commercial")}${table(["Commercial", "Ouvertures", "Documents", "Partages", "Dernière mise à jour"], noms.map(n => [esc(n), com[n].ouv, com[n].doc, com[n].part, f(com[n].maj)]))}
+    ${h2("Documents les plus consultés")}${table(["Document", "Consultations"], top.map(k => [esc(k), docs[k]]))}
+    ${h2("Pages partagées aux clients")}${table(["Page", "Partages"], topP.map(k => [esc(k), partages[k]]))}
+    <p style="font-size:12px;color:#5d6584">Détail complet : <a href="${ss.getUrl()}">Sheet Suivi appli LIDIS</a>.</p></div>`;
+  MailApp.sendEmail({ to: DESTINATAIRES, subject: "Appli LIDIS · récap semaine du " + Utilities.formatDate(d7, tz, "dd/MM"), htmlBody: html });
+}
+
+/** À lancer une fois : programme le récap chaque lundi à 7 h et la purge le 1er de chaque mois. */
+function installer() {
+  for (const t of ScriptApp.getProjectTriggers()) if (["recapHebdo", "purger"].includes(t.getHandlerFunction())) ScriptApp.deleteTrigger(t);
+  ScriptApp.newTrigger("recapHebdo").timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(7).create();
+  ScriptApp.newTrigger("purger").timeBased().onMonthDay(1).atHour(3).create();
 }
