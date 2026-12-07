@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#2a336c">
+<meta name="theme-color" content="#28346f">
 <title>LIDIS Commerciaux</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <style>
-/* Charte LIDIS : bleu marine #2a336c, accent or #f0b323, Montserrat (embarquée pour le hors-ligne). */
-:root{--bg:#f3f5fb;--band:#e4e8f5;--card:#fff;--ink:#1d2338;--navy:#2a336c;--gold:#f0b323;--mute:#5d6584;--line:#d9deee;--teal:#2a336c;--claret:#c8102e;--book:#3f4fa0;--other:#6b7394}
+/* Charte LIDIS : bleu marine #28346f, accent or #f3b509, Montserrat (embarquée pour le hors-ligne). */
+:root{--bg:#f3f5fb;--band:#e4e8f5;--card:#fff;--ink:#1d2338;--navy:#28346f;--gold:#f3b509;--mute:#5d6584;--line:#d9deee;--teal:#28346f;--claret:#c8102e;--book:#3f4fa0;--other:#6b7394}
 @font-face{font-family:Montserrat;font-weight:500;font-display:swap;src:url(fonts/montserrat-latin-500-normal.woff2) format("woff2")}
 @font-face{font-family:Montserrat;font-weight:700;font-display:swap;src:url(fonts/montserrat-latin-700-normal.woff2) format("woff2")}
 @font-face{font-family:Montserrat;font-weight:800;font-display:swap;src:url(fonts/montserrat-latin-800-normal.woff2) format("woff2")}
@@ -26,8 +26,8 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 /* barre */
 .bar{background:var(--navy);color:#fff;position:sticky;top:0;z-index:5;border-bottom:4px solid var(--gold)}
 .bar .wrap{display:flex;align-items:center;gap:12px;min-height:64px}
-.logo{font-weight:800;font-size:26px;letter-spacing:.02em}
-.logo small{font-weight:500;font-size:14px;opacity:.75;margin-left:8px}
+.logo{display:flex;align-items:center;gap:10px}.logo img{height:30px;display:block}
+.logo small{font-weight:500;font-size:14px;opacity:.75}
 .state{margin-left:auto;font-size:14px;opacity:.85;text-align:right;line-height:1.25}
 .bar button{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
 .prog{height:4px;background:rgba(255,255,255,.15)}
@@ -82,11 +82,63 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 .older summary{color:var(--mute);font-weight:600;cursor:pointer;padding:8px 0}
 .empty{padding:40px 20px;text-align:center;color:var(--mute);border:2px dashed var(--line);border-radius:14px;margin-top:20px}
 .foot{font-size:13px;color:var(--mute);margin:30px 0 40px}
+.bar .icon{min-width:48px;padding:0;font-size:20px}
+.cover .fav{position:absolute;top:6px;right:6px;width:40px;height:40px;min-height:0;padding:0;border-radius:50%;border:0;background:rgba(0,0,0,.35);color:#fff;font-size:22px;line-height:1}
+.fav.on{color:var(--gold)}
+.tile{cursor:pointer}
+.li{cursor:pointer;justify-content:space-between}
+.li > span{flex:1}
+.li .fav{min-height:40px;width:40px;padding:0;border:0;background:none;font-size:20px;color:var(--mute)}
+.li .fav.on{color:var(--gold)}
+.resume{display:flex;align-items:center;gap:14px;background:var(--card);border:1px solid var(--line);border-left:6px solid var(--gold);border-radius:14px;padding:12px 16px;margin-top:18px;cursor:pointer}
+.resume .k{font-size:13px;font-weight:700;color:var(--navy);background:var(--band);padding:3px 10px;border-radius:99px;white-space:nowrap}
+.resume b{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.resume small{color:var(--mute);white-space:nowrap}
+.resume .go{font-size:26px;color:var(--navy);line-height:1}
+.hero{position:relative;display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;cursor:pointer;box-shadow:0 8px 24px rgba(40,52,111,.12)}
+.hcov{background:var(--claret);display:grid;place-items:center;color:#fff;aspect-ratio:3/4}
+.hcov img{width:100%;height:100%;object-fit:cover;object-position:top}.hcov svg{width:40%}
+.htx{padding:24px 26px;display:flex;flex-direction:column;justify-content:center;gap:10px;align-items:flex-start}
+.htx h4{margin:0;font-size:clamp(24px,3.4vw,36px);line-height:1.1;font-weight:800;color:var(--navy)}
+.htx small{color:var(--mute)}
+.htx .go{margin-top:8px;background:var(--navy);color:#fff;font-weight:700;padding:12px 20px;border-radius:12px}
+.hero > .fav{position:absolute;top:10px;right:10px;width:44px;height:44px;min-height:0;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--card);font-size:22px;color:var(--mute)}
+.hero > .fav.on{color:var(--gold)}
+@media(max-width:600px){.hero{grid-template-columns:1fr}.hcov{aspect-ratio:16/10}.htx{padding:16px 18px}}
+.hit{padding:12px 16px;border-top:1px solid var(--line)}.hit:first-child{border-top:0}
+.hit small{color:var(--mute)}
+.pgs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.pgs button{min-height:40px;padding:0 12px;font-size:15px}
+.pages.night .pg canvas{filter:invert(.92) hue-rotate(180deg)}
+.vbar button[aria-pressed=true]{background:var(--gold);color:var(--navy);border-color:var(--gold)}
+#vFav{font-size:20px}
+@media(max-width:700px){.vbar span{display:none}.vbar button{padding:0 10px}}
+/* mode sombre */
+:root[data-theme=dark]{--bg:#11142a;--band:#1b2042;--card:#1a1e38;--ink:#e9ecf8;--mute:#a5abc9;--line:#2c3260}
+:root[data-theme=dark] .shelf h3,:root[data-theme=dark] .modal h2,:root[data-theme=dark] .htx h4,:root[data-theme=dark] .resume .go{color:#fff}
+:root[data-theme=dark] .resume .k{color:#fff;background:#2c3260}
+:root[data-theme=dark] .chips button[aria-pressed=true]{background:var(--gold);color:var(--navy);border-color:var(--gold)}
+:root[data-theme=dark] .htx .go{background:var(--gold);color:var(--navy)}
 
 /* accueil / connexion */
-.hello{max-width:560px;margin:8vh auto;padding:0 20px;text-align:center}
-.hello h1{font-size:34px;line-height:1.1;margin:0 0 12px;color:var(--navy);font-weight:800}
-.hello p{color:var(--mute)}
+body.onboard .bar{display:none}
+.hello{min-height:100vh;background:radial-gradient(120% 80% at 80% 0%,#3d4a99 0%,var(--navy) 55%,#1c2350 100%);color:#fff;border-top:6px solid var(--gold);display:flex;align-items:center}
+.hwrap{max-width:620px;margin:0 auto;padding:40px 22px;text-align:center}
+.hbrand img{height:64px;display:block;margin:0 auto}
+.hbrand small{display:block;font-size:15px;font-weight:500;letter-spacing:.02em;opacity:.8;margin-top:6px}
+.stack{position:relative;height:230px;margin:26px auto 18px;max-width:460px}
+.cv{position:absolute;top:20px;width:150px;height:200px;border-radius:12px;padding:14px;text-align:left;box-shadow:0 18px 40px rgba(0,0,0,.35);display:flex;flex-direction:column;justify-content:flex-end;color:#fff}
+.cv i{position:absolute;left:14px;right:14px;top:16px;height:6px;border-radius:3px;background:var(--gold)}
+.cv b{font-size:17px;font-weight:800;line-height:1.1}.cv span{font-size:13px;opacity:.85}
+.c1{left:0;background:#3f4fa0;transform:rotate(-10deg)}
+.c2{left:calc(50% - 75px);top:0;width:150px;background:#fff;color:var(--navy);transform:rotate(1deg);z-index:2}
+.c3{right:0;background:var(--claret);transform:rotate(9deg);align-items:flex-end;text-align:right}
+.pill{position:absolute;z-index:3;left:50%;bottom:-6px;transform:translateX(-50%);background:var(--gold);color:var(--navy);font-weight:800;font-size:14px;padding:6px 14px;border-radius:99px;white-space:nowrap}
+.hello h1{font-size:clamp(28px,4.5vw,40px);line-height:1.1;margin:18px 0 10px;font-weight:800}
+.hello p{opacity:.9;margin:0 auto 18px;max-width:520px}
+.big{min-height:56px;font-size:18px;padding:0 28px;background:#fff;color:var(--navy);border-color:#fff}
+.hnotes{list-style:none;padding:0;margin:22px auto 0;max-width:520px;font-size:14px;opacity:.85;display:grid;gap:8px}
+.hmsg{color:var(--gold);font-weight:700;margin-top:14px}
 
 /* fenêtres */
 .ov{position:fixed;inset:0;background:rgba(20,12,10,.55);display:grid;place-items:center;padding:16px;z-index:20}
@@ -115,8 +167,9 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 
 <header class="bar">
   <div class="wrap">
-    <div class="logo">LIDIS<small>Espace commercial</small></div>
+    <div class="logo"><img src="logo-white.svg" alt="LIDIS"><small>Espace commercial</small></div>
     <div class="state" id="state"></div>
+    <button id="themeBtn" class="icon" aria-label="Mode sombre">☾</button>
     <button id="syncBtn" class="hidden">Mettre à jour</button>
   </div>
   <div class="prog hidden" id="prog"><i id="progBar"></i></div>
@@ -129,12 +182,23 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 </div></div>
 
 <section class="hello hidden" id="hello">
-  <h1>Vos catalogues, même sans réseau</h1>
-  <p>Connectez-vous une fois avec votre compte LIDIS. L'appli télécharge ensuite les catalogues, books et offres dans la tablette, puis se met à jour chaque jour.</p>
-  <p><b>À faire en Wi-Fi :</b> le premier téléchargement pèse environ 1 Go.</p>
-  <p style="font-size:14px">L'appli enregistre, avec votre compte, ses ouvertures et les documents consultés, pour suivre son utilisation. Ces informations ne sont consultables que par la direction commerciale.</p>
-  <button class="primary" id="loginBtn">Se connecter avec Google</button>
-  <p class="foot" id="helloMsg"></p>
+  <div class="hwrap">
+    <div class="hbrand"><img src="logo-white.svg" alt="LIDIS"><small>Espace commercial</small></div>
+    <div class="stack" aria-hidden="true">
+      <div class="cv c1"><i></i><b>Book</b><span>Saisonnier</span></div>
+      <div class="cv c2"><i></i><b>Catalogue</b><span>Fêtes 2026</span></div>
+      <div class="cv c3"><i></i><b>Mise en avant</b><span>Semaine 50</span></div>
+      <div class="pill">Sans réseau</div>
+    </div>
+    <h1>Vos catalogues, même sans réseau</h1>
+    <p>Connectez-vous une fois avec votre compte LIDIS. L'appli télécharge les catalogues, books et offres dans la tablette, puis se met à jour chaque jour.</p>
+    <button class="primary big" id="loginBtn">Se connecter avec Google</button>
+    <ul class="hnotes">
+      <li><b>En Wi-Fi :</b> le premier téléchargement pèse environ 1 Go.</li>
+      <li>L'appli enregistre, avec votre compte, ses ouvertures et les documents consultés, pour suivre son utilisation. Ces informations ne sont consultables que par la direction commerciale.</li>
+    </ul>
+    <p class="hmsg" id="helloMsg"></p>
+  </div>
 </section>
 
 <section class="promo hidden" id="promo"><div class="wrap">
@@ -165,6 +229,9 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
     <button id="vClose" aria-label="Fermer">‹ Retour</button>
     <b id="vTitle"></b>
     <span id="vInfo"></span>
+    <button id="vFav" data-fav="" aria-label="Favori" aria-pressed="false">☆</button>
+    <button id="vNight" aria-label="Lecture de nuit" aria-pressed="false">Nuit</button>
+    <button id="vShare" aria-label="Partager cette page">Partager</button>
     <button id="zOut" aria-label="Dézoomer">−</button>
     <button id="zIn" aria-label="Zoomer">+</button>
   </div>

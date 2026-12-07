@@ -13,8 +13,8 @@ const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return
 let idb;
 function openDb() {
   return new Promise((ok, ko) => {
-    const r = indexedDB.open("lidis", 1);
-    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore("files"); d.createObjectStore("thumbs"); d.createObjectStore("meta"); };
+    const r = indexedDB.open("lidis", 2);
+    r.onupgradeneeded = () => { const d = r.result; for (const n of ["files", "thumbs", "meta", "text"]) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); };
     r.onsuccess = () => ok(idb = r.result); r.onerror = () => ko(r.error);
   });
 }
@@ -28,7 +28,11 @@ const del = (store, k) => tx(store, "readwrite", s => s.delete(k));
 const keys = store => tx(store, "readonly", s => s.getAllKeys());
 
 /* ---------- état ---------- */
-let index = [], rows = [], have = new Set(), thumbs = new Map(), banImgs = new Map(), cat = "all", syncing = false;
+let index = [], rows = [], have = new Set(), thumbs = new Map(), banImgs = new Map(), cat = "all", syncing = false, textCache = null;
+const nrm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
+// Favoris et dernier document : propres à chaque tablette
+const favs = new Set((() => { try { return JSON.parse(ls.get("favs") || "[]"); } catch (e) { return []; } })());
+function toggleFav(id) { favs.has(id) ? favs.delete(id) : favs.add(id); ls.set("favs", JSON.stringify([...favs])); }
 const shown = f => !f.cat.startsWith("_");
 // Libellés à l'affichage (s'appliquent aussi aux tablettes déjà synchronisées)
 const LABELS = { destockage: "Mise en avant" };
@@ -170,6 +174,7 @@ async function sync() {
     track("mise à jour", null, todo.length + " fichier(s) téléchargé(s)");
     have = new Set(await keys("files"));
     await makeThumbs();
+    await indexText(); textCache = null;
     render();
     progress(null, fails ? `À jour, ${fails} fichier(s) non téléchargé(s)` : stateText());
     showMain(); maybeNews(true); flushTrack();
@@ -215,6 +220,48 @@ async function loadThumbs() {
   }
 }
 
+/* ---------- texte des PDF, pour la recherche dans le contenu ---------- */
+async function indexText() {
+  if (!window.pdfjsLib) return;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+  const ids = new Set(index.map(f => f.id));
+  for (const id of await keys("text")) if (!ids.has(id)) await del("text", id);
+  const need = [];
+  for (const f of index) if (shown(f) && f.mime === "application/pdf" && have.has(f.id)) { const t = await get("text", f.id); if (!t || t.md5 !== f.md5) need.push(f); }
+  let k = 0;
+  for (const f of need) {
+    progress(0.95 + 0.05 * k++ / need.length, `Indexation du texte ${k}/${need.length}`);
+    try {
+      const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await (await get("files", f.id)).arrayBuffer()) }).promise;
+      const pages = [];
+      for (let n = 1; n <= doc.numPages; n++) { const pg = await doc.getPage(n); const tc = await pg.getTextContent(); pages.push(nrm(tc.items.map(i => i.str).join(" "))); pg.cleanup(); }
+      doc.destroy(); await put("text", f.id, { md5: f.md5, pages });
+    } catch (e) { await put("text", f.id, { md5: f.md5, pages: [] }); }
+  }
+}
+async function loadText() {
+  if (textCache) return textCache;
+  const m = new Map(); for (const id of await keys("text")) { const t = await get("text", id); if (t && t.pages.length) m.set(id, t.pages); }
+  return textCache = m;
+}
+let searchSeq = 0;
+async function searchText(q) {
+  const seq = ++searchSeq, words = nrm(q).split(" ").filter(w => w.length > 1);
+  if (!words.length) return;
+  const tm = await loadText(); if (seq !== searchSeq) return;
+  const hits = [];
+  for (const f of index) {
+    const pages = shown(f) && tm.get(f.id); if (!pages) continue;
+    const ps = []; pages.forEach((t, i) => { if (words.every(w => t.includes(w))) ps.push(i + 1); });
+    if (ps.length) hits.push({ f, ps });
+  }
+  hits.sort((a, b) => b.ps.length - a.ps.length);
+  const box = $("textHits"); if (!box || seq !== searchSeq) return;
+  box.innerHTML = hits.length ? `<section class="shelf"><h3>Dans le contenu des documents<span>${hits.length} document${hits.length > 1 ? "s" : ""}</span></h3><div class="list">${hits.slice(0, 40).map(h =>
+    `<div class="hit"><b>${esc(title(h.f.name))}</b> <small>${esc(lab(h.f))}</small><div class="pgs">${h.ps.slice(0, 15).map(n => `<button data-open="${esc(h.f.id)}" data-page="${n}">p. ${n}</button>`).join("")}${h.ps.length > 15 ? `<small>+ ${h.ps.length - 15} pages</small>` : ""}</div></div>`).join("")}</div></section>`
+    : (q.length >= 3 ? '<p class="foot">Aucun résultat dans le contenu des documents.</p>' : "");
+}
+
 /* ---------- Google Sheet : message et bannière ---------- */
 function parseCsv(t) {
   const out = []; let row = [], cell = "", q = false;
@@ -258,41 +305,65 @@ function cats() {
   return [...m.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
 }
 function renderChips() {
-  $("chips").innerHTML = [{ cat: "all", label: "Tout" }, ...cats()].map(c => `<button data-c="${esc(c.cat)}" aria-pressed="${c.cat === cat}">${esc(c.label)}</button>`).join("");
+  const nf = index.filter(f => favs.has(f.id) && shown(f)).length;
+  if (!nf && cat === "fav") cat = "all";
+  $("chips").innerHTML = [{ cat: "all", label: "Tout" }, ...(nf ? [{ cat: "fav", label: `★ Favoris (${nf})` }] : []), ...cats()].map(c => `<button data-c="${esc(c.cat)}" aria-pressed="${c.cat === cat}">${esc(c.label)}</button>`).join("");
 }
 function tile(f) {
   const kc = ["catalogues", "destockage", "books", "offres"].includes(f.cat) ? f.cat : "other";
   const th = thumbs.get(f.id);
-  return `<button class="tile k-${kc}" data-open="${esc(f.id)}"><div class="cover">${th ? `<img src="${th}" alt="" loading="lazy">` : ICON}${isNew(f) ? '<span class="badge">Nouveau</span>' : ""}${have.has(f.id) ? "" : '<span class="miss">Pas encore téléchargé</span>'}</div><div class="tx"><b>${esc(title(f.name))}</b><small>${f.group ? esc(f.group) + " · " : ""}${esc(fmtDay(stamp(f)))}</small></div></button>`;
+  return `<div class="tile k-${kc}" data-open="${esc(f.id)}" role="button" tabindex="0"><div class="cover">${th ? `<img src="${th}" alt="" loading="lazy">` : ICON}${isNew(f) ? '<span class="badge">Nouveau</span>' : ""}${favBtn(f)}${have.has(f.id) ? "" : '<span class="miss">Pas encore téléchargé</span>'}</div><div class="tx"><b>${esc(title(f.name))}</b><small>${f.group ? esc(f.group) + " · " : ""}${esc(fmtDay(stamp(f)))}</small></div></div>`;
+}
+const favBtn = f => `<button class="fav${favs.has(f.id) ? " on" : ""}" data-fav="${esc(f.id)}" aria-pressed="${favs.has(f.id)}" aria-label="Favori">${favs.has(f.id) ? "★" : "☆"}</button>`;
+function hero(f) {
+  const th = thumbs.get(f.id);
+  return `<div class="hero" data-open="${esc(f.id)}" role="button" tabindex="0"><div class="hcov">${th ? `<img src="${th}" alt="">` : ICON}</div><div class="htx"><span class="badge" style="position:static">${isNew(f) ? "Nouveau" : "À la une"}</span><h4>${esc(title(f.name))}</h4><small>Ajouté le ${esc(fmtDay(stamp(f)))}${have.has(f.id) ? "" : " · pas encore téléchargé"}</small><span class="go">Ouvrir le document</span></div>${favBtn(f)}</div>`;
 }
 function li(f) {
-  return `<button class="li" data-open="${esc(f.id)}">${esc(title(f.name))}${isNew(f) ? ' <span class="badge" style="position:static">Nouveau</span>' : ""}<small>${have.has(f.id) ? mb(f.size) : "à télécharger"}</small></button>`;
+  return `<div class="li" data-open="${esc(f.id)}" role="button" tabindex="0"><span>${esc(title(f.name))}${isNew(f) ? ' <span class="badge" style="position:static">Nouveau</span>' : ""}</span><small>${have.has(f.id) ? mb(f.size) : "à télécharger"}</small>${favBtn(f)}</div>`;
 }
 function render() {
   renderChips(); renderBanner();
-  const q = $("q").value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-  const norm = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-  const list = index.filter(f => shown(f) && (cat === "all" || f.cat === cat) && (!q || norm(f.name + " " + f.group + " " + lab(f)).includes(q)));
-  if (!list.length) { $("shelves").innerHTML = `<div class="empty">${index.length ? "Aucun document ne correspond." : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>`; return; }
-  $("shelves").innerHTML = cats().map(c => {
+  const q = $("q").value.trim(), nq = nrm(q);
+  const all = index.filter(f => shown(f));
+  const list = all.filter(f => (cat === "all" || cat === "fav" ? true : f.cat === cat) && (cat !== "fav" || favs.has(f.id)) && (!nq || nrm(f.name + " " + f.group + " " + lab(f)).includes(nq)));
+  let top = "";
+  if (!q && cat === "all") {
+    let last = null; try { last = JSON.parse(ls.get("last") || "null"); } catch (e) {}
+    const lf = last && index.find(f => f.id === last.id && have.has(f.id));
+    if (lf) top += `<div class="resume" data-open="${esc(lf.id)}" data-page="${last.page || 1}" role="button" tabindex="0"><span class="k">Reprendre</span><b>${esc(title(lf.name))}</b><small>${last.page > 1 ? "page " + last.page : esc(lab(lf))}</small><span class="go">›</span></div>`;
+    const fv = all.filter(f => favs.has(f.id)).sort(byPin);
+    if (fv.length) top += `<section class="shelf"><h3>Mes favoris<span>${fv.length}</span></h3><div class="grid">${fv.map(tile).join("")}</div></section>`;
+  }
+  let body = "";
+  if (cat === "fav") body = list.length ? `<section class="shelf"><h3>Mes favoris<span>${list.length}</span></h3><div class="grid">${list.sort(byPin).map(tile).join("")}</div></section>` : "";
+  else body = cats().map(c => {
     let g = list.filter(f => f.cat === c.cat); if (!g.length) return "";
     g.sort(byPin);
-    let body;
+    let inner;
     if (c.cat === "destockage" && !q) {
-      body = `<div class="grid">${tile(g[0])}</div>` + (g.length > 1 ? `<details class="older"><summary>Semaines précédentes (${g.length - 1})</summary><div class="grid">${g.slice(1).map(tile).join("")}</div></details>` : "");
+      inner = hero(g[0]) + (g.length > 1 ? `<details class="older"><summary>Semaines précédentes (${g.length - 1})</summary><div class="grid">${g.slice(1).map(tile).join("")}</div></details>` : "");
     } else if (c.cat === "fiches") {
       const groups = [...new Set(g.map(f => f.group))].sort((a, b) => a.localeCompare(b));
-      body = `<div class="list">${groups.map(gr => { const it = g.filter(f => f.group === gr).sort((a, b) => a.name.localeCompare(b.name));
+      inner = `<div class="list">${groups.map(gr => { const it = g.filter(f => f.group === gr).sort((a, b) => a.name.localeCompare(b.name));
         return `<details${q ? " open" : ""}><summary>${esc(gr)} <span>${it.length}</span></summary>${it.map(li).join("")}</details>`; }).join("")}</div>`;
-    } else body = `<div class="grid">${g.map(tile).join("")}</div>`;
-    return `<section class="shelf"><h3>${esc(c.label)}<span>${g.length} document${g.length > 1 ? "s" : ""}</span></h3>${body}</section>`;
+    } else inner = `<div class="grid">${g.map(tile).join("")}</div>`;
+    return `<section class="shelf feat-${c.cat === "destockage" ? 1 : 0}"><h3>${esc(c.label)}<span>${g.length} document${g.length > 1 ? "s" : ""}</span></h3>${inner}</section>`;
   }).join("");
+  const none = !list.length ? `<div class="empty">${index.length ? (q ? "Aucun titre ne correspond." : cat === "fav" ? "Aucun favori : touchez ☆ sur un document pour l'ajouter ici." : "Aucun document.") : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>` : "";
+  $("shelves").innerHTML = top + body + none + '<div id="textHits"></div>';
+  if (nq.length >= 3) { $("textHits").innerHTML = '<p class="foot">Recherche dans le contenu…</p>'; searchText(q); }
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
   $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ».`;
 }
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
-$("q").addEventListener("input", render);
-document.addEventListener("click", e => { const b = e.target.closest("[data-open]"); if (b) openDoc(b.dataset.open); });
+let qt; $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(render, 250); });
+document.addEventListener("click", e => {
+  const fb = e.target.closest("[data-fav]");
+  if (fb) { e.stopPropagation(); toggleFav(fb.dataset.fav); if (!$("viewer").classList.contains("hidden")) syncFavBtn(); else render(); return; }
+  const b = e.target.closest("[data-open]"); if (b) openDoc(b.dataset.open, +b.dataset.page || 1);
+});
+document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[data-open][role=button]")) { e.preventDefault(); openDoc(e.target.dataset.open, +e.target.dataset.page || 1); } });
 
 /* ---------- bannière ---------- */
 let bTimer = null, bIdx = 0, bTouched = 0;
@@ -337,12 +408,15 @@ $("mBody").addEventListener("click", e => { if (e.target.closest("[data-open]"))
 $("newsBtn").onclick = () => maybeNews(false);
 
 /* ---------- lecteur PDF hors connexion ---------- */
-let vDoc = null, vZoom = 1, vObs = null, vRatio = 1.414, vRendered = new Map(), vUrl = null;
-async function openDoc(id) {
+let vDoc = null, vZoom = 1, vObs = null, vRatio = 1.414, vRendered = new Map(), vUrl = null, vFile = null, vCur = 1, vStart = 1;
+function syncFavBtn() { const on = vFile && favs.has(vFile.id); $("vFav").textContent = on ? "★" : "☆"; $("vFav").setAttribute("aria-pressed", !!on); $("vFav").dataset.fav = vFile ? vFile.id : ""; }
+async function openDoc(id, page = 1) {
   const f = index.find(x => x.id === id); if (!f) return;
   const blob = have.has(id) ? await get("files", id) : null;
   if (!blob) { alert2("Ce document n'est pas encore dans la tablette. Faites une mise à jour en Wi-Fi."); return; }
   track("document", f);
+  vFile = f; vCur = vStart = page; syncFavBtn(); $("vShare").classList.toggle("hidden", f.mime.startsWith("image/"));
+  ls.set("last", JSON.stringify({ id, page }));
   $("viewer").classList.remove("hidden"); $("vTitle").textContent = title(f.name); $("pages").innerHTML = '<p style="color:#fff;text-align:center">Ouverture…</p>';
   document.body.style.overflow = "hidden"; vZoom = 1; history.pushState({ v: 1 }, "");
   if (f.mime.startsWith("image/")) { vUrl = URL.createObjectURL(blob); $("pages").innerHTML = `<img src="${vUrl}" alt="" style="display:block;max-width:100%;margin:auto">`; $("vInfo").textContent = ""; return; }
@@ -350,8 +424,9 @@ async function openDoc(id) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
     vDoc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
     const p1 = await vDoc.getPage(1), v = p1.getViewport({ scale: 1 }); vRatio = v.height / v.width;
-    $("vInfo").textContent = vDoc.numPages + " p.";
     layout();
+    if (vStart > 1) { const el = $("pages").children[vStart - 1]; if (el) $("pages").scrollTop = el.offsetTop - 10; }
+    showPage();
   } catch (e) { $("pages").innerHTML = '<p style="color:#fff;text-align:center">Impossible d\'ouvrir ce document.</p>'; }
 }
 function layout() {
@@ -382,10 +457,40 @@ async function drawPage(el) {
     for (const [k, node] of far.slice(0, vRendered.size - 10)) { vRendered.delete(k); node.innerHTML = `<span class="n">${k}</span>`; }
   }
 }
+function showPage() { if (vDoc) $("vInfo").textContent = `p. ${vCur} / ${vDoc.numPages}`; }
+let sp; $("pages").addEventListener("scroll", () => {
+  clearTimeout(sp); sp = setTimeout(() => {
+    if (!vDoc || !vFile) return;
+    const box = $("pages"), y = box.scrollTop + box.clientHeight / 3; let n = 1;
+    for (const el of box.children) { if (el.offsetTop <= y) n = +el.dataset.p || n; else break; }
+    if (n !== vCur) { vCur = n; showPage(); ls.set("last", JSON.stringify({ id: vFile.id, page: n })); }
+  }, 150);
+}, { passive: true });
+// Partager la page affichée (image), par e-mail ou messagerie, via le menu de partage de l'appareil
+$("vShare").onclick = async () => {
+  if (!vDoc || !vFile) return;
+  const n = vCur, name = title(vFile.name);
+  $("vShare").disabled = true;
+  try {
+    const page = await vDoc.getPage(n), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 1600 / v0.width });
+    const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
+    const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height);
+    await page.render({ canvasContext: cx, viewport: v }).promise;
+    const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.88));
+    const file = new File([blob], `${name.replace(/[^\w\u00C0-\u017F -]+/g, "")} - page ${n}.jpg`, { type: "image/jpeg" });
+    track("partage", vFile, "p. " + n);
+    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: `${name} – page ${n}`, text: `${name} – page ${n} (LIDIS)` });
+    else { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); }
+  } catch (e) { if (e && e.name !== "AbortError") alert2("Partage impossible sur cet appareil."); }
+  $("vShare").disabled = false;
+};
+$("vNight").onclick = () => { const on = !$("pages").classList.contains("night"); $("pages").classList.toggle("night", on); ls.set("night", on ? "1" : ""); $("vNight").setAttribute("aria-pressed", on); };
+if (ls.get("night")) { $("pages").classList.add("night"); $("vNight").setAttribute("aria-pressed", "true"); }
 function closeViewer() {
   $("viewer").classList.add("hidden"); document.body.style.overflow = "";
   if (vObs) vObs.disconnect(); if (vDoc) vDoc.destroy(); vDoc = null; $("pages").innerHTML = "";
   if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
+  vFile = null; render();
 }
 // Bouton retour Android : ferme le document au lieu de quitter l'appli
 $("vClose").onclick = () => { if (history.state && history.state.v === 1) history.back(); else closeViewer(); };
@@ -404,7 +509,7 @@ const device = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone/iPad" : /Androi
 function track(type, f, extra) {
   if (!C.trackUrl) return;
   let q = []; try { q = JSON.parse(ls.get("evq") || "[]"); } catch (e) {}
-  q.push({ t: Date.now(), type, doc: f ? title(f.name) : (extra || ""), cat: f ? lab(f) : "" });
+  q.push({ t: Date.now(), type, doc: f ? title(f.name) + (extra ? " · " + extra : "") : (extra || ""), cat: f ? lab(f) : "" });
   ls.set("evq", JSON.stringify(q.slice(-1500)));
 }
 async function flushTrack() {
@@ -419,7 +524,12 @@ async function flushTrack() {
 }
 
 /* ---------- démarrage ---------- */
-function showMain() { $("hello").classList.add("hidden"); $("main").classList.remove("hidden"); $("syncBtn").classList.remove("hidden"); }
+/* thème clair / sombre */
+function applyTheme(t) { document.documentElement.dataset.theme = t; $("themeBtn").setAttribute("aria-label", t === "dark" ? "Passer en mode clair" : "Passer en mode sombre"); $("themeBtn").textContent = t === "dark" ? "☀" : "☾"; }
+applyTheme(ls.get("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+$("themeBtn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; ls.set("theme", t); applyTheme(t); };
+function showHello() { document.body.classList.add("onboard"); $("hello").classList.remove("hidden"); }
+function showMain() { document.body.classList.remove("onboard"); $("hello").classList.add("hidden"); $("main").classList.remove("hidden"); $("syncBtn").classList.remove("hidden"); }
 function checkPrompt() {
   const last = +ls.get("lastSync") || 0;
   const due = Date.now() - last > C.syncEveryHours * 3600e3;
@@ -435,11 +545,11 @@ addEventListener("offline", () => { $("state").textContent = stateText(); });
 
 (async () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-  try { await openDb(); } catch (e) { $("hello").classList.remove("hidden"); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
+  try { await openDb(); } catch (e) { showHello(); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
   index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
   have = new Set(await keys("files")); await loadThumbs();
   $("state").textContent = stateText();
-  if (!index.length) { $("hello").classList.remove("hidden"); if (!C.clientId) $("helloMsg").textContent = "Appli non configurée : l'ID client Google manque."; return; }
+  if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "Appli non configurée : l'ID client Google manque."; return; }
   showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack();
 })();
 })();
