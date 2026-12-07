@@ -52,7 +52,9 @@ function preparer() {
   }
   if (!ss.getSheetByName("Synthèse")) {
     const s = ss.insertSheet("Synthèse", 0);
-    const depuis = "\"&TEXT(TODAY()-30,\"yyyy-mm-dd\")&\"";
+    // Date de début au format attendu par QUERY (aaaa-mm-jj), sans TEXT() dont les codes dépendent de la langue du fichier
+    const d = "(TODAY()-30)";
+    const depuis = "\"&YEAR(" + d + ")&\"-\"&RIGHT(\"0\"&MONTH(" + d + "),2)&\"-\"&RIGHT(\"0\"&DAY(" + d + "),2)&\"";
     s.getRange("A1").setValue("Activité des 30 derniers jours (mise à jour automatique)").setFontWeight("bold").setFontSize(13);
     s.getRange("A3").setFormula("=QUERY(Journal!A:F,\"select B, max(A), count(A) where C = 'ouverture' and A >= date '" + depuis + "' group by B order by max(A) desc label B 'Commercial', max(A) 'Dernière ouverture', count(A) 'Ouvertures'\",1)");
     s.getRange("E3").setFormula("=QUERY(Journal!A:F,\"select B, count(A) where C = 'document' and A >= date '" + depuis + "' group by B order by count(A) desc label B 'Commercial', count(A) 'Documents consultés'\",1)");
