@@ -540,21 +540,55 @@ let sp; $("pages").addEventListener("scroll", () => {
   }, 150);
 }, { passive: true });
 // Partager la page affichée (image), par e-mail ou messagerie, via le menu de partage de l'appareil
+// Sur tablette et téléphone : menu de partage de l'appareil (Gmail, Outlook, WhatsApp…).
+// Sur ordinateur : copier l'image (à coller dans un e-mail avec Ctrl+V / Cmd+V) ou la télécharger.
+const isDesktop = () => !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+async function renderShare(type) {
+  const n = vCur, name = title(vFile.name);
+  const page = await vDoc.getPage(n), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 1600 / v0.width });
+  const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
+  const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height);
+  await page.render({ canvasContext: cx, viewport: v }).promise;
+  const blob = await new Promise(r => cv.toBlob(r, type, 0.88));
+  return { n, name, blob, fname: `${name.replace(/[^\w\u00C0-\u017F -]+/g, "")} - page ${n}.${type === "image/png" ? "png" : "jpg"}` };
+}
+function download(blob, fname) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+function shareMenu() {
+  $("mt").textContent = "Partager la page " + vCur;
+  $("mBody").innerHTML = `<p>Envoyez cette page à un client :</p><div class="shopts">
+    <button class="primary" id="shCopy">Copier l'image</button><button id="shDl">Télécharger l'image</button></div>
+    <p class="foot" style="margin:12px 0 0">Après « Copier », ouvrez votre e-mail (Outlook, Gmail…) et collez avec Ctrl + V (Cmd + V sur Mac).</p><p id="shMsg" class="shmsg"></p>`;
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
+  $("ok").textContent = "Fermer";
+  $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  $("shCopy").onclick = async () => {
+    $("shMsg").textContent = "Préparation…";
+    try {
+      // Le presse-papiers accepte une promesse : la copie reste liée au clic pendant le rendu de la page.
+      const job = renderShare("image/png");
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": job.then(r => r.blob) })]);
+      track("partage", vFile, "p. " + vCur + " (copie)");
+      $("shMsg").textContent = "Image copiée. Collez-la dans votre e-mail (Ctrl + V ou Cmd + V).";
+    } catch (e) { $("shMsg").textContent = "Copie impossible dans ce navigateur : utilisez « Télécharger l'image »."; }
+  };
+  $("shDl").onclick = async () => {
+    $("shMsg").textContent = "Préparation…";
+    try { const r = await renderShare("image/jpeg"); download(r.blob, r.fname); track("partage", vFile, "p. " + r.n + " (téléchargement)"); $("shMsg").textContent = "Image téléchargée : joignez-la à votre e-mail."; }
+    catch (e) { $("shMsg").textContent = "Téléchargement impossible."; }
+  };
+}
 $("vShare").onclick = async () => {
   if (!vDoc || !vFile) return;
-  const n = vCur, name = title(vFile.name);
+  if (isDesktop()) { shareMenu(); return; }
   $("vShare").disabled = true;
   try {
-    const page = await vDoc.getPage(n), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 1600 / v0.width });
-    const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
-    const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height);
-    await page.render({ canvasContext: cx, viewport: v }).promise;
-    const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.88));
-    const file = new File([blob], `${name.replace(/[^\w\u00C0-\u017F -]+/g, "")} - page ${n}.jpg`, { type: "image/jpeg" });
-    track("partage", vFile, "p. " + n);
-    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: `${name} – page ${n}`, text: `${name} – page ${n} (LIDIS)` });
-    else { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); }
-  } catch (e) { if (e && e.name !== "AbortError") alert2("Partage impossible sur cet appareil."); }
+    const r = await renderShare("image/jpeg");
+    const file = new File([r.blob], r.fname, { type: "image/jpeg" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: `${r.name} – page ${r.n}`, text: `${r.name} – page ${r.n} (LIDIS)` }); track("partage", vFile, "p. " + r.n); }
+      catch (e) { if (e && e.name === "AbortError") { /* annulé */ } else shareMenu(); }
+    } else shareMenu();
+  } catch (e) { shareMenu(); }
   $("vShare").disabled = false;
 };
 function closeViewer() {
