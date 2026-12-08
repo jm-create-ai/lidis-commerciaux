@@ -63,7 +63,7 @@ function classify(file, folders) {
 const title = n => n.replace(/\.(pdf|jpe?g|png)$/i, "").trim();
 const stamp = f => Math.max(Date.parse(f.created) || 0, Date.parse(f.modified) || 0);
 const isNew = f => Date.now() - stamp(f) < C.newDays * DAY;
-const mb = b => (b / 1048576).toFixed(b > 1048576 * 10 ? 0 : 1) + " Mo";
+const mb = b => b >= 1073741824 ? (b / 1073741824).toFixed(1).replace(".", ",") + " Go" : (b / 1048576).toFixed(b > 1048576 * 10 ? 0 : 1).replace(".", ",") + " Mo";
 const fmtDay = t => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 
 /* ---------- connexion Google ---------- */
@@ -170,6 +170,20 @@ async function sync() {
 
     // Téléchargements, 3 à la fois, les plus utiles d'abord
     todo.sort((a, b) => ord(a) - ord(b) || stamp(b) - stamp(a));
+    // Place libre sur la tablette : on prévient avant de lancer, puis on télécharge en priorité ce qui rentre
+    const need = todo.reduce((s, f) => s + f.size, 0);
+    let full = false;
+    try {
+      if (navigator.storage && navigator.storage.estimate && need) {
+        const est = await navigator.storage.estimate(), free = (est.quota || 0) - (est.usage || 0);
+        if (est.quota && need * 1.1 > free) {
+          full = true;
+          reportError("Place", `besoin ${mb(need)}, libre ${mb(Math.max(0, free))}`);
+          alert2(`Il faut ${mb(need)} pour télécharger les documents, mais il ne reste que ${mb(Math.max(0, free))} de place pour l'app sur cette tablette. Les documents les plus importants seront téléchargés en premier. Libérez de la place (photos, vidéos, apps inutilisées), puis touchez « Mettre à jour ».`);
+        }
+      }
+    } catch (e) {}
+    let quota = false;
     const total = todo.reduce((s, f) => s + f.size, 0) || 1; let done = 0, fails = 0, n = 0;
     const tick = () => progress(0.05 + 0.85 * done / total, `Téléchargement ${n}/${todo.length} · ${mb(done)} sur ${mb(total)}`);
     let i = 0;
@@ -180,7 +194,11 @@ async function sync() {
           const blob = await api("/files/" + f.id + "?alt=media&supportsAllDrives=true", "blob", k => { done += k; tick(); });
           await put("files", f.id, blob); await del("thumbs", f.id); have.add(f.id);
           if (n % 5 === 0) render();
-        } catch (e) { fails++; if (/Session expirée/.test(e.message)) throw e; }
+        } catch (e) {
+          fails++; if (/Session expirée/.test(e.message)) throw e;
+          if (e && (e.name === "QuotaExceededError" || /quota/i.test(e.message || ""))) { quota = true; i = todo.length; }
+          else reportError("Téléchargement", (e.message || e) + " · " + title(f.name));
+        }
         n++; tick();
       }
     };
@@ -192,12 +210,18 @@ async function sync() {
     await makeThumbs();
     await indexText(); textCache = null;
     render();
-    progress(null, fails ? `À jour, ${fails} fichier(s) non téléchargé(s)` : stateText());
-    showMain(); maybeNews(true); flushTrack();
+    if (quota) {
+      reportError("Place", "mémoire pleine, " + fails + " fichier(s) non téléchargé(s)");
+      progress(null, `Mémoire de la tablette pleine : ${fails} fichier(s) non téléchargé(s)`);
+      alert2(`La mémoire de la tablette est pleine : ${fails} document(s) n'ont pas pu être téléchargés. Libérez de la place (photos, vidéos, apps inutilisées), puis touchez « Mettre à jour ».`);
+    } else progress(null, fails ? `À jour, ${fails} fichier(s) non téléchargé(s)` : stateText());
+    showMain(); if (!quota && !full) maybeNews(true); flushTrack();
   } catch (e) {
+    if (navigator.onLine) reportError("Mise à jour", e);
     progress(null, e.message || "Échec de la mise à jour");
     if (!index.length) { showHello(); $("helloMsg").textContent = e.message || "Échec de la connexion."; }
   } finally {
+    flushTrack();
     syncing = false; $("syncBtn").disabled = false;
     $("loginBtn").textContent = "Se connecter avec Google"; $("loginBtn").disabled = !$("cgu").checked;
   }
@@ -630,7 +654,12 @@ function track(type, f, extra) {
   q.push({ t: Date.now(), type, doc: f ? title(f.name) + (extra ? " · " + extra : "") : (extra || ""), cat: f ? lab(f) : "" });
   ls.set("evq", JSON.stringify(q.slice(-1500)));
 }
+let flushing = false;
 async function flushTrack() {
+  if (flushing) return; flushing = true;
+  try { await flushTrack_(); } finally { flushing = false; }
+}
+async function flushTrack_() {
   if (!C.trackUrl || !token || tokenExp < Date.now() + 30000 || !navigator.onLine) return;
   let q = []; try { q = JSON.parse(ls.get("evq") || "[]"); } catch (e) {}
   if (!q.length) return;
@@ -640,6 +669,19 @@ async function flushTrack() {
     if (j && j.ok) { let now = []; try { now = JSON.parse(ls.get("evq") || "[]"); } catch (e) {} ls.set("evq", JSON.stringify(now.slice(q.length))); }
   } catch (e) {}
 }
+
+/* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
+const APPV = "v27";
+const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
+  return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
+const errSeen = new Set();
+function reportError(where, e) {
+  const msg = String((e && (e.message || e.reason && e.reason.message)) || e || "erreur").slice(0, 120);
+  const key = where + "|" + msg; if (errSeen.has(key) || errSeen.size > 20) return; errSeen.add(key);
+  track("erreur", null, `${where} : ${msg} (${sysInfo}, ${APPV})`);
+}
+window.addEventListener("error", e => { if (e.message) reportError("App", e.message + (e.filename ? " @" + e.filename.split("/").pop() + ":" + e.lineno : "")); });
+window.addEventListener("unhandledrejection", e => reportError("App", e.reason));
 
 /* ---------- déconnexion : rend la tablette à zéro (changement d'utilisateur, remise à plat) ---------- */
 function wipeDb() {

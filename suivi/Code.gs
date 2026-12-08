@@ -119,7 +119,7 @@ function recapHebdo() {
   const j = preparer();
   const data = j.getLastRow() > 1 ? j.getRange(2, 1, j.getLastRow() - 1, 6).getValues() : [];
   const now = new Date(), d7 = new Date(now - 7 * 864e5), d60 = new Date(now - 60 * 864e5), d3 = new Date(now - 3 * 864e5);
-  const com = {}, docs = {}, partages = {};
+  const com = {}, docs = {}, partages = {}, erreurs = {};
   for (const [date, c, evt, doc, rub] of data) {
     if (!(date instanceof Date) || !c || date < d60) continue;
     const x = com[c] || (com[c] = { ouv: 0, doc: 0, part: 0, maj: null, vu: null });
@@ -129,6 +129,7 @@ function recapHebdo() {
     if (evt === "ouverture") x.ouv++;
     if (evt === "document") { x.doc++; const k = doc + " (" + rub + ")"; docs[k] = (docs[k] || 0) + 1; }
     if (evt === "partage") { x.part++; partages[doc] = (partages[doc] || 0) + 1; }
+    if (evt === "erreur") { const e = erreurs[c] || (erreurs[c] = { n: 0, last: "" }); e.n++; e.last = doc; }
   }
   const f = d => d ? Utilities.formatDate(d, tz, "dd/MM 'à' HH:mm") : "jamais";
   const noms = Object.keys(com).sort((a, b) => com[b].ouv - com[a].ouv || a.localeCompare(b));
@@ -144,6 +145,8 @@ function recapHebdo() {
   const h2 = t => `<h2 style="color:#28346f;font-size:17px;margin:22px 0 4px">${t}</h2>`;
   let alertes = "";
   if (retard.length) alertes += `<li><b>Pas de mise à jour depuis plus de 3 jours :</b> ${retard.map(n => esc(n) + " (" + f(com[n].maj) + ")").join(", ")}</li>`;
+  const errNoms = Object.keys(erreurs);
+  if (errNoms.length) alertes += `<li><b>Erreurs signalées par l'app :</b><ul>${errNoms.map(n => `<li>${esc(n)} : ${erreurs[n].n} erreur(s), dernière « ${esc(erreurs[n].last)} »</li>`).join("")}</ul></li>`;
   if (inactifs.length) alertes += `<li><b>Aucune ouverture de l'app cette semaine :</b> ${inactifs.map(esc).join(", ")}</li>`;
   const html = `<div style="font-family:Arial,sans-serif;color:#1d2338;max-width:680px">
     <div style="background:#28346f;color:#fff;padding:16px 20px;border-bottom:4px solid #f3b509;border-radius:8px 8px 0 0">
