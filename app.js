@@ -423,10 +423,10 @@ $("mBody").addEventListener("click", e => { if (e.target.closest("[data-open]"))
 $("newsBtn").onclick = () => maybeNews(false);
 
 /* ---------- lecteur PDF hors connexion ---------- */
-let vDoc = null, vZoom = 1, vObs = null, vRatio = 1.414, vRendered = new Map(), vUrl = null, vFile = null, vCur = 1, vStart = 1;
+let vDoc = null, vZoom = 1, vObs = null, vRatio = 1.414, vRendered = new Map(), vUrl = null, vFile = null, vCur = 1, vStart = 1, vBlob = null;
 async function openDoc(id, page = 1) {
   const f = index.find(x => x.id === id); if (!f) return;
-  const blob = have.has(id) ? await get("files", id) : null;
+  const blob = have.has(id) ? await get("files", id) : null; vBlob = blob;
   if (!blob) { alert2("Ce document n'est pas encore dans la tablette. Faites une mise à jour en Wi-Fi."); return; }
   track("document", f);
   vFile = f; vCur = vStart = page; $("vShare").classList.toggle("hidden", f.mime.startsWith("image/"));
@@ -553,49 +553,61 @@ async function renderShare(type) {
   return { n, name, blob, fname: `${name.replace(/[^\w\u00C0-\u017F -]+/g, "")} - page ${n}.${type === "image/png" ? "png" : "jpg"}` };
 }
 function download(blob, fname) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+const docFile = () => new File([vBlob], vFile.name.replace(/[^\w\u00C0-\u017F .-]+/g, "") || "catalogue.pdf", { type: vFile.mime });
 function shareMenu() {
-  $("mt").textContent = "Partager la page " + vCur;
-  $("mBody").innerHTML = `<p>Envoyez cette page à un client :</p><div class="shopts">
-    <button class="primary" id="shCopy">Copier l'image</button><button id="shDl">Télécharger l'image</button></div>
-    <p class="foot" style="margin:12px 0 0">Après « Copier », ouvrez votre e-mail (Outlook, Gmail…) et collez avec Ctrl + V (Cmd + V sur Mac).</p><p id="shMsg" class="shmsg"></p>`;
-  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
+  const desk = isDesktop(), sz = vFile.size || (vBlob && vBlob.size) || 0, big = sz > 20 * 1048576;
+  $("mt").textContent = "Partager";
+  $("mBody").innerHTML = `<p><b>${esc(title(vFile.name))}</b></p>
+    <h3 class="shh">Tout le catalogue <small>(PDF · ${mb(sz)})</small></h3>
+    ${big ? `<p class="shwarn">Attention : ${mb(sz)}, c'est trop lourd pour la plupart des messageries (limite de 20 à 25 Mo). Le client risque de ne pas le recevoir : préférez l'envoi des pages utiles.</p>` : ""}
+    <div class="shopts"><button class="primary" id="shDoc">${desk ? "Télécharger le catalogue (PDF)" : "Envoyer le catalogue"}</button></div>
+    <h3 class="shh">Cette page seulement <small>(page ${vCur}, en image)</small></h3>
+    <div class="shopts">${desk ? `<button id="shCopy">Copier la page</button><button id="shDl">Télécharger la page</button>` : `<button id="shPage">Envoyer la page</button>`}</div>
+    ${desk ? `<p class="foot" style="margin:12px 0 0">Joignez le PDF ou l'image téléchargés à votre e-mail. Une page copiée se colle directement dans le message avec Ctrl + V (Cmd + V sur Mac).</p>` : ""}
+    <p id="shMsg" class="shmsg"></p>`;
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
   $("ok").textContent = "Fermer";
   $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
-  $("shCopy").onclick = async () => {
-    $("shMsg").textContent = "Préparation…";
+  const msg = t => { $("shMsg").textContent = t; };
+  $("shDoc").onclick = async () => {
+    if (!vBlob) return msg("Document indisponible.");
+    const f = docFile();
+    if (desk) { download(vBlob, f.name); track("partage", vFile, "catalogue entier (téléchargement)"); return msg("Catalogue téléchargé : joignez-le à votre e-mail."); }
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: title(vFile.name), text: title(vFile.name) + " (LIDIS)" }); track("partage", vFile, "catalogue entier"); msg("Catalogue envoyé."); }
+      else { download(vBlob, f.name); track("partage", vFile, "catalogue entier (téléchargement)"); msg("Catalogue téléchargé : joignez-le à votre message."); }
+    } catch (e) { if (!e || e.name !== "AbortError") msg("Envoi impossible sur cet appareil."); }
+  };
+  if ($("shPage")) $("shPage").onclick = async () => {
+    msg("Préparation…");
+    try {
+      const r = await renderShare("image/jpeg"), f = new File([r.blob], r.fname, { type: "image/jpeg" });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: `${r.name} – page ${r.n}`, text: `${r.name} – page ${r.n} (LIDIS)` }); track("partage", vFile, "p. " + r.n); msg("Page envoyée."); }
+      else { download(r.blob, r.fname); track("partage", vFile, "p. " + r.n + " (téléchargement)"); msg("Page téléchargée."); }
+    } catch (e) { msg(e && e.name === "AbortError" ? "" : "Envoi impossible sur cet appareil."); }
+  };
+  if ($("shCopy")) $("shCopy").onclick = async () => {
+    msg("Préparation…");
     try {
       // Le presse-papiers accepte une promesse : la copie reste liée au clic pendant le rendu de la page.
       const job = renderShare("image/png");
       await navigator.clipboard.write([new ClipboardItem({ "image/png": job.then(r => r.blob) })]);
       track("partage", vFile, "p. " + vCur + " (copie)");
-      $("shMsg").textContent = "Image copiée. Collez-la dans votre e-mail (Ctrl + V ou Cmd + V).";
-    } catch (e) { $("shMsg").textContent = "Copie impossible dans ce navigateur : utilisez « Télécharger l'image »."; }
+      msg("Page copiée. Collez-la dans votre e-mail (Ctrl + V ou Cmd + V).");
+    } catch (e) { msg("Copie impossible dans ce navigateur : utilisez « Télécharger la page »."); }
   };
-  $("shDl").onclick = async () => {
-    $("shMsg").textContent = "Préparation…";
-    try { const r = await renderShare("image/jpeg"); download(r.blob, r.fname); track("partage", vFile, "p. " + r.n + " (téléchargement)"); $("shMsg").textContent = "Image téléchargée : joignez-la à votre e-mail."; }
-    catch (e) { $("shMsg").textContent = "Téléchargement impossible."; }
+  if ($("shDl")) $("shDl").onclick = async () => {
+    msg("Préparation…");
+    try { const r = await renderShare("image/jpeg"); download(r.blob, r.fname); track("partage", vFile, "p. " + r.n + " (téléchargement)"); msg("Page téléchargée : joignez-la à votre e-mail."); }
+    catch (e) { msg("Téléchargement impossible."); }
   };
 }
-$("vShare").onclick = async () => {
-  if (!vDoc || !vFile) return;
-  if (isDesktop()) { shareMenu(); return; }
-  $("vShare").disabled = true;
-  try {
-    const r = await renderShare("image/jpeg");
-    const file = new File([r.blob], r.fname, { type: "image/jpeg" });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: `${r.name} – page ${r.n}`, text: `${r.name} – page ${r.n} (LIDIS)` }); track("partage", vFile, "p. " + r.n); }
-      catch (e) { if (e && e.name === "AbortError") { /* annulé */ } else shareMenu(); }
-    } else shareMenu();
-  } catch (e) { shareMenu(); }
-  $("vShare").disabled = false;
-};
+$("vShare").onclick = () => { if (vDoc && vFile) shareMenu(); };
 function closeViewer() {
   $("viewer").classList.add("hidden"); document.body.style.overflow = "";
   if (vObs) vObs.disconnect(); if (vDoc) vDoc.destroy(); vDoc = null; $("pages").innerHTML = "";
   if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
-  vFile = null; render();
+  vFile = null; vBlob = null; render();
 }
 // Bouton retour Android : ferme le document au lieu de quitter l'app
 $("vClose").onclick = () => { if (history.state && history.state.v === 1) history.back(); else closeViewer(); };
