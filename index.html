@@ -83,6 +83,10 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 .older summary{color:var(--mute);font-weight:600;cursor:pointer;padding:8px 0}
 .empty{padding:40px 20px;text-align:center;color:var(--mute);border:2px dashed var(--line);border-radius:14px;margin-top:20px}
 .foot{font-size:13px;color:var(--mute);margin:30px 0 40px}
+.foot.out{margin-top:-28px}
+.linkbtn{min-height:44px;border:0;background:none;padding:0 4px;color:var(--navy);text-decoration:underline;font-weight:600;font-size:13px}
+.danger{background:#b3261e;color:#fff;border-color:#b3261e}
+.mrow{display:flex;gap:10px;margin-top:14px}.mrow button{flex:1}
 .tile{cursor:pointer}
 .li{cursor:pointer;justify-content:space-between}
 .li > span{flex:1}
@@ -212,6 +216,7 @@ body.onboard .bar{display:none}
   <div class="chips" id="chips"></div>
   <div id="shelves"></div>
   <p class="foot" id="foot"></p>
+  <p class="foot out"><span id="who"></span> <button id="logoutBtn" class="linkbtn">Se déconnecter</button></p>
 </main>
 
 <div class="ov hidden" id="ov" role="dialog" aria-modal="true" aria-labelledby="mt">

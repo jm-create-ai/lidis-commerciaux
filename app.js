@@ -366,6 +366,7 @@ function render() {
   $("shelves").innerHTML = top + body + none + '<div id="textHits"></div>';
   if (nq.length >= 3) { $("textHits").innerHTML = '<p class="foot">Recherche dans le contenu…</p>'; searchText(q); }
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
+  $("who").textContent = ls.get("email") ? "Connecté : " + ls.get("email") + " ·" : "";
   $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""}`;
 }
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
@@ -639,6 +640,41 @@ async function flushTrack() {
     if (j && j.ok) { let now = []; try { now = JSON.parse(ls.get("evq") || "[]"); } catch (e) {} ls.set("evq", JSON.stringify(now.slice(q.length))); }
   } catch (e) {}
 }
+
+/* ---------- déconnexion : rend la tablette à zéro (changement d'utilisateur, remise à plat) ---------- */
+function wipeDb() {
+  return new Promise(ok => {
+    try { if (idb) idb.close(); } catch (e) {}
+    try { const r = indexedDB.deleteDatabase("lidis"); r.onsuccess = r.onerror = r.onblocked = () => ok(); } catch (e) { ok(); }
+    setTimeout(ok, 4000);
+  });
+}
+async function logout() {
+  const b = $("doOut"); if (b) { b.disabled = true; b.textContent = "Déconnexion…"; }
+  track("déconnexion");
+  try { await flushTrack(); } catch (e) {}
+  try { if (token && window.google && google.accounts && google.accounts.oauth2) google.accounts.oauth2.revoke(token, () => {}); } catch (e) {}
+  token = null; tokenExp = 0;
+  try { sessionStorage.clear(); } catch (e) {}
+  try { localStorage.clear(); } catch (e) {}
+  await wipeDb();
+  location.replace(location.pathname);
+}
+function askLogout() {
+  const off = !navigator.onLine;
+  $("mt").textContent = "Se déconnecter ?";
+  $("mBody").innerHTML = `<p>Tous les catalogues et documents enregistrés sur cette tablette seront supprimés.</p>
+    <p>Pour vous reconnecter, il faudra du réseau (Wi-Fi de préférence) et retélécharger l'ensemble des documents.</p>
+    ${off ? '<p><strong>Vous êtes actuellement sans réseau : vous ne pourrez pas vous reconnecter tout de suite.</strong></p>' : ""}
+    <div class="mrow"><button id="noOut">Annuler</button><button class="danger" id="doOut">Se déconnecter</button></div>`;
+  $("ok").classList.add("hidden");
+  $("ov").classList.remove("hidden");
+  const close = () => { $("ov").classList.add("hidden"); $("ok").classList.remove("hidden"); $("mt").textContent = "Quoi de neuf"; };
+  $("noOut").onclick = close;
+  $("doOut").onclick = logout;
+  $("noOut").focus({ preventScroll: true });
+}
+$("logoutBtn").onclick = askLogout;
 
 /* ---------- démarrage ---------- */
 function showHello() { document.body.classList.add("onboard"); $("hello").classList.remove("hidden"); }
