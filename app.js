@@ -418,7 +418,7 @@ function render() {
   $("shelves").innerHTML = top + body + none + '<div id="textHits"></div>';
   if (nq.length >= 3) { $("textHits").innerHTML = '<p class="foot">Recherche dans le contenu…</p>'; searchText(q); }
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
-  $("who").textContent = (ls.get("email") ? "Connecté : " + ls.get("email") + " · " : "") + "Version " + APPV + " ·";
+  $("who").textContent = (ls.get("email") ? "Connecté : " + ls.get("email") + " · " : "") + "Version " + APPV + (offlineReady === null ? "" : offlineReady ? " · Hors ligne : prêt ✓" : " · Hors ligne : pas encore prêt") + " ·";
   $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""}`;
 }
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
@@ -901,8 +901,23 @@ let sT; $("sq").oninput = () => { clearTimeout(sT); sT = setTimeout(renderStock,
 addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden")) closeStock(); });
 const showStockBtn = () => $("stockBtn").classList.toggle("hidden", !stock);
 
+/* ---------- l'app peut-elle s'ouvrir sans réseau ? (affiché en bas de l'écran) ---------- */
+let offlineReady = null;
+async function checkOffline() {
+  try {
+    if (!("serviceWorker" in navigator) || !self.caches) { offlineReady = false; return; }
+    for (let i = 0; i < 20; i++) {
+      const ok = !!navigator.serviceWorker.controller && !!(await caches.match("index.html", { ignoreSearch: true })) && !!(await caches.match("vendor/pdf.worker.min.js"));
+      if (ok !== offlineReady) { offlineReady = ok; try { render(); } catch (e) {} }
+      if (ok) return;
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  } catch (e) {}
+}
+navigator.serviceWorker && navigator.serviceWorker.addEventListener("controllerchange", () => checkOffline());
+
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v31";
+const APPV = "v32";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
@@ -987,6 +1002,7 @@ addEventListener("offline", () => { $("state").textContent = stateText(); });
 
 (async () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  checkOffline();
   try { await openDb(); } catch (e) { showHello(); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
   index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
   stock = (await get("meta", "stock")) || null; showStockBtn();
