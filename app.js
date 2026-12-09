@@ -758,10 +758,9 @@ function renderStock() {
     const { lots, total, first } = stockOf(a);
     const days = first ? Math.round((first[0] - t0) / DAY) : null;
     const right = total > 0
-      ? `<b class="sq">${fmtQ(total)}</b><small>unités</small>${first ? `<span class="ddm${days <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}${lots.length > 1 ? ` · ${fmtQ(first[1])} u.` : ""}</span>` : `<span class="ddm none">DDM non renseignée</span>`}`
+      ? `<b class="sq">${fmtQ(total)}</b><small>unités</small>${first ? `<span class="ddm${days <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>` : `<span class="ddm none">DDM non renseignée</span>`}`
       : `<span class="rupt">Rupture</span>`;
-    const more = lots.length > 1 ? `<div class="lots hidden">${lots.map(l => `<div><span>${l[0] ? "DDM " + fmtD(l[0]) : "Sans DDM"}</span><b>${fmtQ(l[1])} u.</b></div>`).join("")}</div>` : "";
-    return `<div class="sr${lots.length > 1 ? " multi" : ""}"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}${lots.length > 1 ? ` · ${lots.length} lots, touchez pour le détail` : ""}</small>${more}</div><div class="sv">${right}</div></div>`;
+    return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
   }).join("") + (hits.length > MAX ? `<p class="foot">${hits.length} articles trouvés, ${MAX} affichés : précisez la recherche.</p>` : "");
 }
 function openStock() {
@@ -774,12 +773,11 @@ $("stockBtn").onclick = openStock;
 $("sClose").onclick = () => history.back();
 $("sWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); renderStock(); $("sq").focus({ preventScroll: true }); };
 let sT; $("sq").oninput = () => { clearTimeout(sT); sT = setTimeout(renderStock, 150); };
-$("sRes").onclick = e => { const r = e.target.closest(".sr.multi"); if (r) r.querySelector(".lots").classList.toggle("hidden"); };
 addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden")) closeStock(); });
 const showStockBtn = () => $("stockBtn").classList.toggle("hidden", !stock);
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v29";
+const APPV = "v30";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
