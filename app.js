@@ -213,6 +213,7 @@ async function sync() {
     have = new Set(await keys("files"));
     await makeThumbs();
     await indexText(); textCache = null;
+    prewarm(); // en fond, sans bloquer
     render();
     if (quota) {
       reportError("Place", "mémoire pleine, " + fails + " fichier(s) non téléchargé(s)");
@@ -232,6 +233,27 @@ async function sync() {
 }
 
 /* ---------- aperçus de couverture ---------- */
+/* ---------- Ouverture rapide des PDF ----------
+   Le PDF est lu par morceaux dans la tablette (seules les parties utiles à la page affichée),
+   au lieu d'être chargé en entier en mémoire. Un « worker » pdf.js reste prêt pour la lecture,
+   un autre sert aux tâches de fond (aperçus, index du texte) pour ne jamais la ralentir. */
+const pdfWorkers = {};
+function pdfWorker(kind) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+  return pdfWorkers[kind] || (pdfWorkers[kind] = new pdfjsLib.PDFWorker({ name: "lidis-" + kind }));
+}
+async function pdfFrom(blob, kind = "view") {
+  const worker = pdfWorker(kind);
+  if (blob.size < 3e6 || !pdfjsLib.PDFDataRangeTransport)
+    return pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), worker }).promise;
+  const t = new pdfjsLib.PDFDataRangeTransport(blob.size, null);
+  t.abort = () => { t.dead = true; };
+  t.requestDataRange = (b, e) => blob.slice(b, e).arrayBuffer().then(buf => { if (!t.dead) t.onDataRange(b, new Uint8Array(buf)); });
+  return pdfjsLib.getDocument({ range: t, worker, rangeChunkSize: 524288, disableAutoFetch: true, disableStream: true }).promise;
+}
+const viewerOpen = () => !$("viewer").classList.contains("hidden");
+const waitViewerClosed = async () => { while (viewerOpen()) await new Promise(r => setTimeout(r, 800)); };
+
 async function makeThumbs() {
   if (!window.pdfjsLib) return;
   pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
@@ -245,7 +267,8 @@ async function makeThumbs() {
       let out;
       if (f.mime.startsWith("image/")) out = blob;
       else {
-        const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+        await waitViewerClosed();
+        const doc = await pdfFrom(blob, "bg");
         const page = await doc.getPage(1), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 360 / v0.width });
         const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
         await page.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise;
@@ -279,9 +302,10 @@ async function indexText() {
   for (const f of need) {
     progress(0.95 + 0.05 * k++ / need.length, `Indexation du texte ${k}/${need.length}`);
     try {
-      const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await (await get("files", f.id)).arrayBuffer()) }).promise;
+      await waitViewerClosed();
+      const doc = await pdfFrom(await get("files", f.id), "bg");
       const pages = [];
-      for (let n = 1; n <= doc.numPages; n++) { const pg = await doc.getPage(n); const tc = await pg.getTextContent(); pages.push(nrm(tc.items.map(i => i.str).join(" "))); pg.cleanup(); }
+      for (let n = 1; n <= doc.numPages; n++) { if (viewerOpen()) await waitViewerClosed(); const pg = await doc.getPage(n); const tc = await pg.getTextContent(); pages.push(nrm(tc.items.map(i => i.str).join(" "))); pg.cleanup(); }
       doc.destroy(); await put("text", f.id, { md5: f.md5, pages });
     } catch (e) { await put("text", f.id, { md5: f.md5, pages: [] }); }
   }
@@ -452,7 +476,7 @@ $("mBody").addEventListener("click", e => { if (e.target.closest("[data-open]"))
 $("newsBtn").onclick = () => maybeNews(false);
 
 /* ---------- lecteur PDF hors connexion ---------- */
-let vDoc = null, vZoom = 1, vObs = null, vRatio = 1.414, vRendered = new Map(), vUrl = null, vFile = null, vCur = 1, vStart = 1, vBlob = null;
+let vDoc = null, vNum = 0, vZoom = 1, vObs = null, vRatio = 1.414, vRendered = new Map(), vUrl = null, vFile = null, vCur = 1, vStart = 1, vBlob = null;
 async function openDoc(id, page = 1) {
   const f = index.find(x => x.id === id); if (!f) return;
   const blob = have.has(id) ? await get("files", id) : null; vBlob = blob;
@@ -463,24 +487,36 @@ async function openDoc(id, page = 1) {
   $("viewer").classList.remove("hidden"); $("vTitle").textContent = title(f.name); $("pages").innerHTML = '<p style="color:#fff;text-align:center">Ouverture…</p>';
   document.body.style.overflow = "hidden"; vZoom = 1; history.pushState({ v: 1 }, "");
   if (f.mime.startsWith("image/")) { vUrl = URL.createObjectURL(blob); $("pages").innerHTML = `<img src="${vUrl}" alt="" style="display:block;max-width:100%;margin:auto">`; $("vInfo").textContent = ""; return; }
+  const goStart = () => { if (vStart > 1) { const el = pgs()[vStart - 1]; if (el) $("pages").scrollTop = el.offsetTop; } showPage(); };
+  // Document déjà ouvert une fois : on affiche tout de suite les pages gardées en cache, pendant que le PDF se charge
+  const info = pInfo()[id], known = info && info.m === f.md5;
+  if (known) { vNum = info.n; vRatio = info.r; layout(); goStart(); }
   try {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
-    vDoc = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
-    const p1 = await vDoc.getPage(1), v = p1.getViewport({ scale: 1 }); vRatio = v.height / v.width;
-    layout();
-    if (vStart > 1) { const el = pgs()[vStart - 1]; if (el) $("pages").scrollTop = el.offsetTop; }
-    showPage();
-  } catch (e) { $("pages").innerHTML = '<p style="color:#fff;text-align:center">Impossible d\'ouvrir ce document.</p>'; }
+    const doc = await pdfFrom(blob, "view");
+    if (vFile !== f) { doc.destroy(); return; } // fermé entre-temps
+    vDoc = doc;
+    const p1 = await vDoc.getPage(1), v = p1.getViewport({ scale: 1 });
+    const r = v.height / v.width, changed = !known || vNum !== vDoc.numPages || Math.abs(r - vRatio) > 0.001;
+    vNum = vDoc.numPages; vRatio = r; savePInfo(id, f.md5, vNum, r);
+    if (changed) { layout(); goStart(); } else { vMiss.clear(); schedule(); }
+  } catch (e) { if (vFile === f) $("pages").innerHTML = '<p style="color:#fff;text-align:center">Impossible d\'ouvrir ce document.</p>'; }
 }
+// Nombre de pages et format de chaque PDF déjà ouvert (pour l'afficher sans attendre)
+const pInfo = () => { try { return JSON.parse(ls.get("pinfo") || "{}"); } catch (e) { return {}; } };
+function savePInfo(id, m, n, r) { const o = pInfo(); o[id] = { m, n, r }; ls.set("pinfo", JSON.stringify(o)); }
 // Les pages sont dans un conteneur #pgw, que le geste de zoom agrandit en direct avant le nouveau rendu.
 const pgs = () => { const w = $("pgw"); return w ? w.children : []; };
 function layout() {
-  if (!vDoc) return;
+  if (!vNum) return;
   const box = $("pages"), w = Math.min(box.clientWidth - 20, 1100) * vZoom, keepTop = box.scrollTop / Math.max(1, box.scrollHeight);
-  if (vObs) vObs.disconnect(); vRendered.clear();
-  box.innerHTML = `<div id="pgw">${Array.from({ length: vDoc.numPages }, (_, i) => `<div class="pg" data-p="${i + 1}" style="width:${w}px;height:${Math.round(w * vRatio)}px"><span class="n">${i + 1}</span></div>`).join("")}</div>`;
+  if (vObs) vObs.disconnect(); vRendered.clear(); vGen++;
+  box.innerHTML = `<div id="pgw">${Array.from({ length: vNum }, (_, i) => `<div class="pg" data-p="${i + 1}" style="width:${w}px;height:${Math.round(w * vRatio)}px"><span class="n">${i + 1}</span></div>`).join("")}</div>`;
   box.scrollTop = keepTop * box.scrollHeight;
-  vObs = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) drawPage(e.target); }, { root: box, rootMargin: "1200px 600px" });
+  vWant.clear(); vMiss.clear();
+  vObs = new IntersectionObserver(es => {
+    for (const e of es) { const n = +e.target.dataset.p; if (e.isIntersecting) vWant.add(n); else vWant.delete(n); }
+    schedule();
+  }, { root: box, rootMargin: "2400px 400px" });
   for (const el of pgs()) vObs.observe(el);
 }
 // Zoom sur un point de l'écran (x, y dans la zone de lecture) : ce point reste sous le doigt.
@@ -537,32 +573,121 @@ function zoomTo(z, x, y) {
   // iPhone / iPad : empêche le zoom de toute la page pendant la lecture
   for (const ev of ["gesturestart", "gesturechange"]) document.addEventListener(ev, e => { if (!$("viewer").classList.contains("hidden")) e.preventDefault(); }, { passive: false });
 }
-async function drawPage(el) {
-  const n = +el.dataset.p; if (vRendered.has(n) || !vDoc) return;
-  vRendered.set(n, true);
+/* Cache des pages déjà affichées (images JPEG à la taille de l'écran) : une page vue une fois
+   s'affiche ensuite instantanément, sans repasser par le décodage du PDF. */
+const PAGE_CACHE = "lidis-pages", PAGE_MAX = 700;
+const keyFor = (f, n, w) => `/_page/${f.id}/${f.md5 || ""}/${n}/${Math.round(w)}`;
+const pageKey = (n, w) => vFile ? keyFor(vFile, n, w) : "";
+async function pageFromCache(n, w) {
+  try { if (!self.caches || vZoom !== 1) return null; const c = await caches.open(PAGE_CACHE), r = await c.match(pageKey(n, w)); return r ? await r.blob() : null; } catch (e) { return null; }
+}
+let pageSaves = 0;
+function pageToCache(n, w, cv, key) {
+  if (!self.caches || (!key && vZoom !== 1)) return;
+  key = key || pageKey(n, w);
+  cv.toBlob(async b => {
+    try {
+      if (!b) return; const c = await caches.open(PAGE_CACHE);
+      await c.put(key, new Response(b, { headers: { "Content-Type": "image/jpeg" } }));
+      if (++pageSaves % 40 === 0) { const ks = await c.keys(); for (const k of ks.slice(0, Math.max(0, ks.length - PAGE_MAX))) await c.delete(k); }
+    } catch (e) {}
+  }, "image/jpeg", 0.85);
+}
+
+/* Rendu des pages, une à la fois, la plus proche du centre de l'écran d'abord :
+   1er passage rapide (résolution écran standard), puis passage net (écran haute densité). */
+const vWant = new Set(), vMiss = new Set(); let vBusy = false, vGen = 0;
+function schedule() {
+  if (vBusy || !vNum) return;
+  const box = $("pages"), mid = box.scrollTop + box.clientHeight / 2, list = pgs(), hd = (window.devicePixelRatio || 1) > 1.1;
+  let best = 0, bq = 0, bd = Infinity;
+  for (const n of vWant) {
+    const q = vRendered.get(n) || 0, target = hd ? 2 : 1; if (q >= target) continue;
+    if (!vDoc && vMiss.has(n)) continue; // pas en cache : attend le chargement du PDF
+    const el = list[n - 1]; if (!el) continue;
+    const d = Math.abs(el.offsetTop + el.offsetHeight / 2 - mid) + (q ? box.clientHeight : 0);
+    if (d < bd) { bd = d; best = n; bq = q + 1; }
+  }
+  if (best) drawPage(best, bq);
+}
+async function drawPage(n, q) {
+  const el = pgs()[n - 1]; if (!el) return;
+  vBusy = true; const gen = vGen;
   try {
-    const page = await vDoc.getPage(n), w = el.clientWidth, v0 = page.getViewport({ scale: 1 });
-    let sc = w / v0.width * Math.min(window.devicePixelRatio || 1, 2);
-    const area = v0.width * v0.height * sc * sc; if (area > 8e6) sc *= Math.sqrt(8e6 / area); // limite mémoire au fort zoom
+    const w = el.clientWidth, hd = (window.devicePixelRatio || 1) > 1.1;
+    if (!vRendered.get(n)) {
+      const b = await pageFromCache(n, w);
+      if (b && gen === vGen && pgs()[n - 1] === el) {
+        const img = new Image(); img.src = URL.createObjectURL(b); img.alt = "";
+        try { await img.decode(); } catch (e) {}
+        if (gen === vGen && pgs()[n - 1] === el) {
+          el.style.height = Math.round(w * img.naturalHeight / img.naturalWidth) + "px";
+          el.innerHTML = ""; el.appendChild(img); vRendered.set(n, 2); setTimeout(() => URL.revokeObjectURL(img.src), 1000);
+          return;
+        }
+      }
+    }
+    if (!vDoc) { vMiss.add(n); return; }
+    const page = await vDoc.getPage(n), v0 = page.getViewport({ scale: 1 });
+    let sc = w / v0.width * (q === 2 ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+    const area = v0.width * v0.height * sc * sc; if (area > 6e6) sc *= Math.sqrt(6e6 / area); // limite mémoire au fort zoom
     const v = page.getViewport({ scale: sc });
     el.style.height = Math.round(w * v0.height / v0.width) + "px";
     const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
-    await page.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise;
-    if (!vRendered.has(n)) return;
-    el.innerHTML = ""; el.appendChild(cv);
-  } catch (e) { vRendered.delete(n); }
-  // Libère la mémoire des pages éloignées (gros catalogues)
-  const keep = vZoom > 1.5 ? 4 : 10;
-  if (vRendered.size > keep) {
-    const box = $("pages"), mid = box.scrollTop + box.clientHeight / 2, list = pgs();
-    const far = [...vRendered.keys()].map(k => [k, list[k - 1]]).filter(x => x[1]).sort((a, b) => Math.abs(b[1].offsetTop - mid) - Math.abs(a[1].offsetTop - mid));
-    for (const [k, node] of far.slice(0, vRendered.size - keep)) { vRendered.delete(k); node.innerHTML = `<span class="n">${k}</span>`; }
+    await page.render({ canvasContext: cv.getContext("2d", { alpha: false }), viewport: v }).promise;
+    if (gen !== vGen || pgs()[n - 1] !== el) return; // la mise en page a changé (zoom) pendant le rendu
+    el.innerHTML = ""; el.appendChild(cv); vRendered.set(n, q);
+    if (q === 2 || !hd) pageToCache(n, w, cv);
+  } catch (e) {
+    if (gen === vGen) vRendered.set(n, 9); // page illisible : on n'insiste pas
+  } finally {
+    vBusy = false;
+    if (gen === vGen) trimPages();
+    setTimeout(schedule, 0);
   }
 }
-function showPage() { if (vDoc) $("vInfo").textContent = `p. ${vCur} / ${vDoc.numPages}`; }
+// Prépare en tâche de fond les premières pages de chaque document (hors fiches techniques) :
+// à l'ouverture, la couverture s'affiche aussitôt.
+async function prewarm() {
+  if (!window.pdfjsLib || !self.caches) return;
+  const w = Math.min(window.innerWidth - 20, 1100), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const c = await caches.open(PAGE_CACHE);
+  const list = index.filter(f => shown(f) && f.cat !== "fiches" && f.mime === "application/pdf" && have.has(f.id)).sort((a, b) => ord(a) - ord(b) || stamp(b) - stamp(a));
+  for (const f of list) {
+    const pages = [1, 2];
+    if ((await Promise.all(pages.map(n => c.match(keyFor(f, n, w))))).every(Boolean) && pInfo()[f.id]?.m === f.md5) continue;
+    await waitViewerClosed();
+    let doc;
+    try {
+      doc = await pdfFrom(await get("files", f.id), "bg");
+      const p1 = await doc.getPage(1), v1 = p1.getViewport({ scale: 1 });
+      savePInfo(f.id, f.md5, doc.numPages, v1.height / v1.width);
+      for (const n of pages.filter(n => n <= doc.numPages)) {
+        if (await c.match(keyFor(f, n, w))) continue;
+        await waitViewerClosed();
+        const page = await doc.getPage(n), v0 = page.getViewport({ scale: 1 });
+        let sc = w / v0.width * dpr; const area = v0.width * v0.height * sc * sc; if (area > 6e6) sc *= Math.sqrt(6e6 / area);
+        const v = page.getViewport({ scale: sc }), cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
+        await page.render({ canvasContext: cv.getContext("2d", { alpha: false }), viewport: v }).promise;
+        await new Promise(ok => { pageToCache(n, w, cv, keyFor(f, n, w)); setTimeout(ok, 50); });
+        page.cleanup();
+      }
+    } catch (e) {} finally { if (doc) doc.destroy(); }
+  }
+}
+
+// Libère la mémoire des pages éloignées (gros catalogues)
+function trimPages() {
+  const keep = vZoom > 1.5 ? 4 : 10;
+  if (vRendered.size <= keep) return;
+  const box = $("pages"), mid = box.scrollTop + box.clientHeight / 2, list = pgs();
+  const far = [...vRendered.keys()].filter(k => !vWant.has(k)).map(k => [k, list[k - 1]]).filter(x => x[1]).sort((a, b) => Math.abs(b[1].offsetTop - mid) - Math.abs(a[1].offsetTop - mid));
+  for (const [k, node] of far.slice(0, vRendered.size - keep)) { vRendered.delete(k); node.innerHTML = `<span class="n">${k}</span>`; }
+}
+function showPage() { if (vNum) $("vInfo").textContent = `p. ${vCur} / ${vNum}`; }
 let sp; $("pages").addEventListener("scroll", () => {
   clearTimeout(sp); sp = setTimeout(() => {
-    if (!vDoc || !vFile) return;
+    if (!vNum || !vFile) return;
     const box = $("pages"), y = box.scrollTop + box.clientHeight / 3; let n = 1;
     for (const el of pgs()) { if (el.offsetTop <= y) n = +el.dataset.p || n; else break; }
     if (n !== vCur) { vCur = n; showPage(); ls.set("last", JSON.stringify({ id: vFile.id, page: n })); }
@@ -634,7 +759,7 @@ function shareMenu() {
 $("vShare").onclick = () => { if (vDoc && vFile) shareMenu(); };
 function closeViewer() {
   $("viewer").classList.add("hidden"); document.body.style.overflow = "";
-  if (vObs) vObs.disconnect(); if (vDoc) vDoc.destroy(); vDoc = null; $("pages").innerHTML = "";
+  if (vObs) vObs.disconnect(); vWant.clear(); vGen++; if (vDoc) vDoc.destroy(); vDoc = null; vNum = 0; $("pages").innerHTML = "";
   if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
   vFile = null; vBlob = null; render();
 }
@@ -643,7 +768,7 @@ $("vClose").onclick = () => { if (history.state && history.state.v === 1) histor
 addEventListener("popstate", () => { if (!$("viewer").classList.contains("hidden")) closeViewer(); });
 $("zIn").onclick = () => zoomTo(vZoom + 0.5);
 $("zOut").onclick = () => zoomTo(vZoom - 0.5);
-let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (vDoc) layout(); }, 250); });
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (vNum) layout(); }, 250); });
 addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("viewer").classList.contains("hidden")) closeViewer(); else if (!$("ov").classList.contains("hidden")) closeNews(); } });
 history.replaceState({ v: 0 }, "");
 function alert2(t) { $("mt").textContent = "Information"; $("mBody").innerHTML = `<p>${esc(t)}</p>`; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; }; }
@@ -777,7 +902,7 @@ addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden
 const showStockBtn = () => $("stockBtn").classList.toggle("hidden", !stock);
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v30";
+const APPV = "v31";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
@@ -805,6 +930,7 @@ async function logout() {
   token = null; tokenExp = 0;
   try { sessionStorage.clear(); } catch (e) {}
   try { localStorage.clear(); } catch (e) {}
+  try { await caches.delete("lidis-pages"); } catch (e) {}
   await wipeDb();
   location.replace(location.pathname);
 }
