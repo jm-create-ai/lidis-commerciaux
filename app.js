@@ -156,6 +156,10 @@ async function sync() {
       } catch (e) { sheetErr = "Messages illisibles (" + (e.message || "erreur") + ")"; }
     }
     ls.set("msgState", sheetErr || `Messages et bannière à jour (${rows.length} lignes)`);
+    // Stock & DDM : le fichier « Stock…csv » le plus récent du dossier d'administration
+    const stockF = all.filter(f => f.admin && /stock/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
+    if (stockF) { try { await loadStock(stockF); } catch (e) { reportError("Stock", e); } }
+    showStockBtn();
     // Ce qui a changé
     const old = new Map(index.map(f => [f.id, f])), stored = new Set(await keys("files"));
     const todo = docs.filter(f => !stored.has(f.id) || !old.has(f.id) || old.get(f.id).md5 !== f.md5);
@@ -670,8 +674,112 @@ async function flushTrack_() {
   } catch (e) {}
 }
 
+
+/* ---------- Stock & DDM (extraction ERP déposée chaque nuit dans le dossier d'administration) ---------- */
+// Seuls les entrepôts ci-dessous sont gardés. Le PRMP, la valeur et les emplacements ne sont jamais stockés dans la tablette.
+const WH = [["1", "Hautefort"], ["3", "Bordeaux"], ["6", "Montauban"]];
+let stock = null, stockHay = {};
+function splitSemi(line) {
+  const out = []; let cell = "", q = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) { if (c === '"') { if (line[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true; else if (c === ";") { out.push(cell); cell = ""; } else cell += c;
+  }
+  out.push(cell); return out;
+}
+function parseStock(text, name, modified) {
+  const lines = text.split(/\r?\n/);
+  const head = splitSemi(lines[0] || "").map(h => nrm(h).trim());
+  const col = re => head.findIndex(h => re.test(h));
+  const cW = col(/^num entrepot/), cA = col(/^article$/), cD = col(/^designation/), cC = col(/^cdt/), cS = col(/^stock$/), cL = col(/^date limite/);
+  if ([cW, cA, cD, cS].some(x => x < 0)) throw new Error("colonnes du fichier de stock non reconnues");
+  const keep = new Set(WH.map(w => w[0])), w = {};
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i]) continue;
+    const r = splitSemi(lines[i]), wh = (r[cW] || "").trim();
+    if (!keep.has(wh)) continue;
+    const des = (r[cD] || "").trim(), code = (r[cA] || "").trim();
+    if (!code || des.startsWith("/")) continue; // articles « / » (PLV, hors catalogue) non affichés
+    const q = parseFloat(String(r[cS] || "0").replace(/\s/g, "").replace(",", ".")) || 0;
+    const m = cL >= 0 && String(r[cL] || "").match(/^(\d{2})\/(\d{2})\/(\d{2,4})/);
+    const t = m ? new Date(+(m[3].length === 2 ? "20" + m[3] : m[3]), m[2] - 1, +m[1]).getTime() : 0;
+    const map = w[wh] || (w[wh] = new Map());
+    let a = map.get(code); if (!a) map.set(code, a = [code, des, (r[cC] || "").trim(), []]);
+    if (q > 0) { const l = a[3].find(x => x[0] === t); if (l) l[1] += q; else a[3].push([t, q]); }
+  }
+  const sm = String(name).match(/(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})/);
+  const at = sm ? new Date(+sm[1], sm[2] - 1, +sm[3], +sm[4], +sm[5]).getTime() : Date.parse(modified) || Date.now();
+  const out = { at, name, w: {} };
+  for (const [k, map] of Object.entries(w)) out.w[k] = [...map.values()].sort((a, b) => a[1].localeCompare(b[1], "fr"));
+  return out;
+}
+async function loadStock(f) {
+  const key = f.id + "|" + (f.md5Checksum || f.modifiedTime);
+  if (stock && ls.get("stockKey") === key) return;
+  progress(0.03, "Récupération du stock…");
+  const buf = await (await api("/files/" + f.id + "?alt=media&supportsAllDrives=true", "blob")).arrayBuffer();
+  let text; try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) { text = new TextDecoder("windows-1252").decode(buf); }
+  stock = parseStock(text, f.name, f.modifiedTime); stockHay = {};
+  await put("meta", "stock", stock); ls.set("stockKey", key);
+}
+// Lots encore valables (DDM non dépassée), stock total et DDM la plus courte
+const today0 = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
+function stockOf(a) {
+  const t0 = today0(), lots = a[3].filter(l => !l[0] || l[0] >= t0).sort((x, y) => (x[0] || Infinity) - (y[0] || Infinity));
+  const total = lots.reduce((s, l) => s + l[1], 0), first = lots.find(l => l[0]);
+  return { lots, total, first };
+}
+const fmtQ = q => (Math.round(q * 100) / 100).toLocaleString("fr-FR");
+const fmtD = t => new Date(t).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+function stockInfo() {
+  const wh = ls.get("wh"), name = (WH.find(w => w[0] === wh) || [])[1] || "";
+  if (!stock) return "Le stock n'est pas encore disponible : il arrive avec la mise à jour quotidienne.";
+  const d = new Date(stock.at), age = Date.now() - stock.at;
+  const txt = `Stock ${name ? name + " " : ""}au ${d.toLocaleDateString("fr-FR")} à ${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}. Les DDM dépassées ne sont pas comptées.`;
+  return age > 36 * 3600e3 ? `<span class="warn">${esc(txt)} Ce stock date de plus d'un jour : faites une mise à jour dès que vous avez du réseau.</span>` : esc(txt);
+}
+function renderStock() {
+  const wh = ls.get("wh");
+  $("sWh").innerHTML = WH.map(([k, n]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${n}</button>`).join("");
+  $("sInfo").innerHTML = wh ? stockInfo() : "Choisissez d'abord votre entrepôt.";
+  $("sq").disabled = !wh || !stock;
+  const res = $("sRes");
+  if (!wh || !stock) { res.innerHTML = ""; return; }
+  const list = stock.w[wh] || [];
+  const words = nrm($("sq").value).trim().split(" ").filter(Boolean);
+  if (!words.length || words.join("").length < 2) { res.innerHTML = `<p class="foot">Tapez un code article ou une partie de la désignation (au moins 2 caractères). ${list.length.toLocaleString("fr-FR")} articles dans cet entrepôt.</p>`; return; }
+  const hay = stockHay[wh] || (stockHay[wh] = list.map(a => nrm(a[0] + " " + a[1])));
+  const q = words.join(" "), hits = [];
+  for (let i = 0; i < list.length; i++) if (words.every(w => hay[i].includes(w))) hits.push(list[i]);
+  hits.sort((a, b) => (a[0] === q ? 0 : a[0].replace(/^0+/, "") === q ? 0 : 1) - (b[0] === q ? 0 : b[0].replace(/^0+/, "") === q ? 0 : 1));
+  const MAX = 80, t0 = today0();
+  res.innerHTML = (hits.length ? "" : '<p class="foot">Aucun article trouvé.</p>') + hits.slice(0, MAX).map(a => {
+    const { lots, total, first } = stockOf(a);
+    const days = first ? Math.round((first[0] - t0) / DAY) : null;
+    const right = total > 0
+      ? `<b class="sq">${fmtQ(total)}</b><small>unités</small>${first ? `<span class="ddm${days <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}${lots.length > 1 ? ` · ${fmtQ(first[1])} u.` : ""}</span>` : `<span class="ddm none">DDM non renseignée</span>`}`
+      : `<span class="rupt">Rupture</span>`;
+    const more = lots.length > 1 ? `<div class="lots hidden">${lots.map(l => `<div><span>${l[0] ? "DDM " + fmtD(l[0]) : "Sans DDM"}</span><b>${fmtQ(l[1])} u.</b></div>`).join("")}</div>` : "";
+    return `<div class="sr${lots.length > 1 ? " multi" : ""}"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}${lots.length > 1 ? ` · ${lots.length} lots, touchez pour le détail` : ""}</small>${more}</div><div class="sv">${right}</div></div>`;
+  }).join("") + (hits.length > MAX ? `<p class="foot">${hits.length} articles trouvés, ${MAX} affichés : précisez la recherche.</p>` : "");
+}
+function openStock() {
+  $("stockv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ s: 1 }, "");
+  renderStock(); track("stock", null, (WH.find(w => w[0] === ls.get("wh")) || [, ""])[1]);
+  if (ls.get("wh") && stock) setTimeout(() => $("sq").focus({ preventScroll: true }), 50);
+}
+function closeStock() { $("stockv").classList.add("hidden"); document.body.style.overflow = ""; }
+$("stockBtn").onclick = openStock;
+$("sClose").onclick = () => history.back();
+$("sWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); renderStock(); $("sq").focus({ preventScroll: true }); };
+let sT; $("sq").oninput = () => { clearTimeout(sT); sT = setTimeout(renderStock, 150); };
+$("sRes").onclick = e => { const r = e.target.closest(".sr.multi"); if (r) r.querySelector(".lots").classList.toggle("hidden"); };
+addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden")) closeStock(); });
+const showStockBtn = () => $("stockBtn").classList.toggle("hidden", !stock);
+
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v27";
+const APPV = "v28";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
@@ -757,6 +865,7 @@ addEventListener("offline", () => { $("state").textContent = stateText(); });
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   try { await openDb(); } catch (e) { showHello(); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
   index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
+  stock = (await get("meta", "stock")) || null; showStockBtn();
   have = new Set(await keys("files")); await loadThumbs();
   $("state").textContent = stateText();
   if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "App non configurée : l'ID client Google manque."; return; }
