@@ -908,16 +908,26 @@ async function checkOffline() {
     if (!("serviceWorker" in navigator) || !self.caches) { offlineReady = false; return; }
     for (let i = 0; i < 20; i++) {
       const ok = !!navigator.serviceWorker.controller && !!(await caches.match("index.html", { ignoreSearch: true })) && !!(await caches.match("vendor/pdf.worker.min.js"));
-      if (ok !== offlineReady) { offlineReady = ok; try { render(); } catch (e) {} }
+      if (ok !== offlineReady) { offlineReady = ok; offBadge(); try { render(); } catch (e) {} }
       if (ok) return;
       await new Promise(r => setTimeout(r, 3000));
     }
   } catch (e) {}
 }
 navigator.serviceWorker && navigator.serviceWorker.addEventListener("controllerchange", () => checkOffline());
+// Pastille dans la barre du haut : verte quand l'app s'ouvre sans réseau, jaune tant qu'elle s'y prépare
+function offBadge() {
+  const b = $("offBadge"); if (!b || offlineReady === null) return;
+  b.classList.remove("hidden"); b.classList.toggle("ok", offlineReady); b.classList.toggle("wait", !offlineReady);
+  b.innerHTML = offlineReady ? '✓<span class="bl"> Hors ligne OK</span>' : '⏳<span class="bl"> Hors ligne en préparation</span>';
+  b.setAttribute("aria-label", offlineReady ? "Disponible hors ligne" : "Hors ligne en préparation");
+}
+$("offBadge").onclick = () => alert2(offlineReady
+  ? "L'app et vos documents sont disponibles sans réseau : vous pouvez l'utiliser chez vos clients, même en mode avion."
+  : "L'app se prépare pour fonctionner sans réseau. Gardez la connexion (Wi-Fi de préférence) jusqu'à ce que la pastille devienne verte, puis fermez et rouvrez l'app.");
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v32";
+const APPV = "v33";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
