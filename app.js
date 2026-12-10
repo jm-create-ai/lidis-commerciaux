@@ -592,7 +592,7 @@ function zoomTo(z, x, y) {
 }
 /* Cache des pages déjà affichées (images JPEG à la taille de l'écran) : une page vue une fois
    s'affiche ensuite instantanément, sans repasser par le décodage du PDF. */
-const PAGE_CACHE = "lidis-pages", PAGE_MAX = 700;
+const PAGE_CACHE = "lidis-pages", PAGE_MAX = 1200;
 const keyFor = (f, n, w) => `/_page/${f.id}/${f.md5 || ""}/${n}/${Math.round(w)}`;
 const pageKey = (n, w) => vFile ? keyFor(vFile, n, w) : "";
 async function pageFromCache(n, w) {
@@ -674,6 +674,7 @@ async function background() {
       try { await makeThumbs(); render(); } catch (e) {}
       if (!syncing) progress(null, stateText());
       try { await prewarm(); } catch (e) {}
+      try { await prewarm(true); } catch (e) {}
       try { await indexText(); textCache = null; } catch (e) {}
     } while (bgAgain);
   } finally { bgRunning = false; }
@@ -681,14 +682,22 @@ async function background() {
 
 // Prépare en tâche de fond les premières pages de chaque document (hors fiches techniques) :
 // à l'ouverture, la couverture s'affiche aussitôt.
-async function prewarm() {
+async function prewarm(deep = false) {
   if (!window.pdfjsLib || !self.caches) return;
+  if (deep) { // 2e passage : seulement s'il reste de la place dans la tablette
+    try { const e = await navigator.storage.estimate(); if (e.quota && e.quota - e.usage < 6e8) return; } catch (x) {}
+  }
   const w = Math.min(window.innerWidth - 20, 1100), dpr = Math.min(window.devicePixelRatio || 1, 2);
   const c = await caches.open(PAGE_CACHE);
   const list = index.filter(f => shown(f) && f.cat !== "fiches" && f.mime === "application/pdf" && have.has(f.id)).sort((a, b) => ord(a) - ord(b) || stamp(b) - stamp(a));
+  // Pages préparées : d'abord les premières de chaque document, puis (2e passage) la Mise en avant et les offres
+  // en entier, et le début des catalogues et des books
+  const upTo = f => !deep ? (f.cat === "catalogues" || f.cat === "destockage" ? 4 : 2)
+    : f.cat === "destockage" ? 60 : f.cat === "offres" ? 8 : f.cat === "catalogues" ? 16 : 6;
   for (const f of list) {
-    const pages = f.cat === "catalogues" || f.cat === "destockage" ? [1, 2, 3, 4] : [1, 2];
-    if ((await Promise.all(pages.map(n => c.match(keyFor(f, n, w))))).every(Boolean) && pInfo()[f.id]?.m === f.md5) continue;
+    const info = pInfo()[f.id], max = Math.min(upTo(f), info && info.m === f.md5 ? info.n : upTo(f));
+    const pages = Array.from({ length: max }, (_, k) => k + 1);
+    if (info && info.m === f.md5 && (await Promise.all(pages.map(n => c.match(keyFor(f, n, w))))).every(Boolean)) continue;
     await waitViewerClosed();
     let doc;
     try {
@@ -996,7 +1005,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v38";
+const APPV = "v39";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
