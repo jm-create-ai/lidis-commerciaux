@@ -228,10 +228,8 @@ async function sync() {
     ls.set("lastSync", String(Date.now()));
     track("mise à jour", null, todo.length + " fichier(s) téléchargé(s)");
     have = new Set(await keys("files"));
-    await makeThumbs();
-    await indexText(); textCache = null;
-    prewarm(); // en fond, sans bloquer
     render();
+    background(); // aperçus, premières pages, index du texte : en fond, sans bloquer la mise à jour
     if (quota) {
       reportError("Place", "mémoire pleine, " + fails + " fichier(s) non téléchargé(s)");
       progress(null, `Mémoire de la tablette pleine : ${fails} fichier(s) non téléchargé(s)`);
@@ -317,7 +315,7 @@ async function indexText() {
   for (const f of index) if (shown(f) && f.mime === "application/pdf" && have.has(f.id)) { const t = await get("text", f.id); if (!t || t.md5 !== f.md5) need.push(f); }
   let k = 0;
   for (const f of need) {
-    progress(0.95 + 0.05 * k++ / need.length, `Indexation du texte ${k}/${need.length}`);
+    k++; // en fond : pas de barre d'avancement
     try {
       await waitViewerClosed();
       const doc = await pdfFrom(await get("files", f.id), "bg");
@@ -665,6 +663,22 @@ async function drawPage(n, q) {
     setTimeout(schedule, 0);
   }
 }
+// Tâches de fond après une mise à jour, dans l'ordre d'utilité, en pause pendant la lecture d'un document
+let bgRunning = false, bgAgain = false;
+async function background() {
+  if (bgRunning) { bgAgain = true; return; }
+  bgRunning = true;
+  try {
+    do {
+      bgAgain = false;
+      try { await makeThumbs(); render(); } catch (e) {}
+      if (!syncing) progress(null, stateText());
+      try { await prewarm(); } catch (e) {}
+      try { await indexText(); textCache = null; } catch (e) {}
+    } while (bgAgain);
+  } finally { bgRunning = false; }
+}
+
 // Prépare en tâche de fond les premières pages de chaque document (hors fiches techniques) :
 // à l'ouverture, la couverture s'affiche aussitôt.
 async function prewarm() {
@@ -673,7 +687,7 @@ async function prewarm() {
   const c = await caches.open(PAGE_CACHE);
   const list = index.filter(f => shown(f) && f.cat !== "fiches" && f.mime === "application/pdf" && have.has(f.id)).sort((a, b) => ord(a) - ord(b) || stamp(b) - stamp(a));
   for (const f of list) {
-    const pages = [1, 2];
+    const pages = f.cat === "catalogues" || f.cat === "destockage" ? [1, 2, 3, 4] : [1, 2];
     if ((await Promise.all(pages.map(n => c.match(keyFor(f, n, w))))).every(Boolean) && pInfo()[f.id]?.m === f.md5) continue;
     await waitViewerClosed();
     let doc;
@@ -982,7 +996,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v37";
+const APPV = "v38";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
@@ -1075,5 +1089,6 @@ addEventListener("offline", () => { $("state").textContent = stateText(); });
   $("state").textContent = stateText();
   if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "App non configurée : l'ID client Google manque."; return; }
   showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack();
+  setTimeout(background, 4000); // reprend les tâches de fond interrompues (aperçus, premières pages, index)
 })();
 })();
