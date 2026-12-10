@@ -12,13 +12,16 @@ const DESTINATAIRES = "jmherve@lidis.fr";
 const GROUPE = "commerciaux@lidis.fr";
 // Drive partagé « Catalogue en cours » : sert à lister les documents disponibles (tops, flops, nouveautés).
 const DRIVE_CATALOGUES = "0AEfFJMap70CUUk9PVA";
-const NOUVEAU_JOURS = 30; // un document est une « nouveauté » pendant 30 jours après sa mise en ligne
+const NOUVEAU_JOURS = 30;
+// Dossier « Appli LIDIS – Administration » : sa liste est fournie à l'app quand le Drive ne la donne pas aux commerciaux.
+const DOSSIER_ADMIN = "1RTOgdaWhUQoVQt9mmb6Cu4NmuwPaB-T1"; // un document est une « nouveauté » pendant 30 jours après sa mise en ligne
 
 function doPost(e) {
   try {
     const body = JSON.parse(e.postData.contents);
     const email = identifier_(body.token);
     if (!email || !email.toLowerCase().endsWith("@" + DOMAINE)) return reponse_({ ok: false, error: "auth" });
+    if (body.action === "admin") return reponse_({ ok: true, files: listeAdmin_() });
     const journal = preparer();
     const ev = (body.events || []).slice(0, 2000);
     if (ev.length) {
@@ -34,6 +37,18 @@ function doPost(e) {
   } catch (err) {
     return reponse_({ ok: false, error: String(err) });
   }
+}
+
+/** Liste du dossier d'administration (stock, visuels de bannière), sans les Google Sheets. */
+function listeAdmin_() {
+  const out = [], fs = DriveApp.getFolderById(DOSSIER_ADMIN).getFiles();
+  while (fs.hasNext()) {
+    const f = fs.next(), m = f.getMimeType();
+    if (!/^(text\/csv|image\/(jpeg|png)|application\/pdf)$/.test(m) && !/\.csv$/i.test(f.getName())) continue;
+    out.push({ id: f.getId(), name: f.getName(), mimeType: m, size: String(f.getSize()),
+      modifiedTime: f.getLastUpdated().toISOString(), createdTime: f.getDateCreated().toISOString() });
+  }
+  return out;
 }
 
 function identifier_(jeton) {

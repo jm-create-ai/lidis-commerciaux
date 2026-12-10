@@ -139,6 +139,17 @@ async function sync() {
         for (const f of r.files) all.push({ ...f, parents: ["__admin"], admin: true });
       } catch (e) { ls.set("msgState", "Dossier d'administration illisible (" + (e.message || "erreur") + ")"); }
     }
+    // Le Drive ne donne pas toujours aux commerciaux la liste de ce dossier (partage par groupe) :
+    // on la demande alors au script de suivi, qui la lit avec les droits du propriétaire.
+    let adminVia = "Drive";
+    if (C.trackUrl && C.adminFolderId && !all.some(f => f.admin && /\.csv$/i.test(f.name))) {
+      try {
+        const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action: "admin" }) });
+        const j = await r.json();
+        if (j && j.ok && Array.isArray(j.files)) { for (const f of j.files) if (!all.some(x => x.id === f.id)) all.push({ ...f, parents: ["__admin"], admin: true }); adminVia = "script"; }
+      } catch (e) { reportError("Dossier admin", e); }
+    }
+    ls.set("adminState", `Dossier admin : ${all.filter(f => f.admin).length} fichier(s) (${adminVia}).`);
     const folders = {}; for (const f of all) if (f.mimeType === "application/vnd.google-apps.folder") folders[f.id] = f;
     const docs = all.filter(f => f.mimeType === "application/pdf" || /^image\/(jpeg|png)$/.test(f.mimeType)).map(f => ({
       id: f.id, name: f.name, mime: f.mimeType, size: +f.size || 0, md5: f.md5Checksum || f.modifiedTime,
@@ -421,7 +432,7 @@ function render() {
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
   $("who").textContent = (ls.get("email") ? "Connecté : " + ls.get("email") + " · " : "") + "Version " + APPV + (offlineReady === null ? "" : offlineReady ? " · Hors ligne : prêt ✓" : " · Hors ligne : pas encore prêt") + " ·";
   const st = stock ? `Stock du ${new Date(stock.at).toLocaleDateString("fr-FR")} (${Object.values(stock.w).reduce((n, l) => n + l.length, 0).toLocaleString("fr-FR")} lignes).` : (ls.get("stockState") || "");
-  $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""} ${st}`;
+  $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""} ${st} ${ls.get("adminState") || ""}`;
   offBadge();
 }
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
@@ -945,7 +956,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v34";
+const APPV = "v35";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
