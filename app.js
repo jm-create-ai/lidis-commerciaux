@@ -167,6 +167,10 @@ async function sync() {
         await put("meta", "rows", rows); sheetErr = ""; break;
       } catch (e) { sheetErr = "Messages illisibles (" + (e.message || "erreur") + ")"; }
     }
+    if (sheetErr) {
+      try { const j = await viaScript("messages"); if (typeof j.csv !== "string") throw new Error("script de suivi à mettre à jour"); rows = parseCsv(j.csv); await put("meta", "rows", rows); sheetErr = ""; }
+      catch (e) { sheetErr += " · " + (e.message || "secours impossible"); reportError("Messages", sheetErr); }
+    }
     ls.set("msgState", sheetErr || `Messages et bannière à jour (${rows.length} lignes)`);
     // Stock & DDM : le fichier « Stock…csv » le plus récent du dossier d'administration
     const stockF = all.filter(f => f.admin && /stock/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
@@ -208,7 +212,7 @@ async function sync() {
       while (i < todo.length) {
         const f = todo[i++];
         try {
-          const blob = await api("/files/" + f.id + "?alt=media&supportsAllDrives=true", "blob", k => { done += k; tick(); });
+          const blob = f.cat === "_banners" ? await adminBlob(f, k => { done += k; tick(); }) : await api("/files/" + f.id + "?alt=media&supportsAllDrives=true", "blob", k => { done += k; tick(); });
           await put("files", f.id, blob); await del("thumbs", f.id); have.add(f.id);
           if (n % 5 === 0) render();
         } catch (e) {
@@ -815,6 +819,27 @@ async function flushTrack_() {
 }
 
 
+/* ---------- Secours par le script de suivi ----------
+   Le partage par groupe Google n'ouvre pas toujours l'accès aux fichiers du dossier d'administration.
+   Le script de suivi, qui tourne avec les droits du propriétaire, les fournit alors à l'app. */
+async function viaScript(action, extra = {}) {
+  if (!C.trackUrl) throw new Error("script de suivi absent");
+  const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action, ...extra }) });
+  const j = await r.json();
+  if (!j || !j.ok) throw new Error("script : " + ((j && j.error) || "réponse invalide"));
+  return j;
+}
+async function adminBlob(f, onChunk) {
+  try { return await api("/files/" + f.id + "?alt=media&supportsAllDrives=true", "blob", onChunk); }
+  catch (e) {
+    if (/Session expirée/.test(e.message || "")) throw e;
+    const j = await viaScript("fichier", { id: f.id });
+    if (!j.b64) throw new Error("script de suivi à mettre à jour");
+    const bin = atob(j.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return new Blob([u], { type: j.mime || f.mimeType || "application/octet-stream" });
+  }
+}
+
 /* ---------- Stock & DDM (extraction ERP déposée chaque nuit dans le dossier d'administration) ---------- */
 // Seuls les entrepôts ci-dessous sont gardés. Le PRMP, la valeur et les emplacements ne sont jamais stockés dans la tablette.
 const WH = [["1", "Hautefort"], ["3", "Bordeaux"], ["6", "Montauban"]];
@@ -858,7 +883,7 @@ async function loadStock(f) {
   const key = f.id + "|" + (f.md5Checksum || f.modifiedTime);
   if (stock && ls.get("stockKey") === key) return;
   progress(0.03, "Récupération du stock…");
-  const buf = await (await api("/files/" + f.id + "?alt=media&supportsAllDrives=true", "blob")).arrayBuffer();
+  const buf = await (await adminBlob(f)).arrayBuffer();
   let text; try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) { text = new TextDecoder("windows-1252").decode(buf); }
   stock = parseStock(text, f.name, f.modifiedTime); stockHay = {};
   await put("meta", "stock", stock); ls.set("stockKey", key);
@@ -957,7 +982,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v36";
+const APPV = "v37";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();

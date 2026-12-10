@@ -14,7 +14,9 @@ const GROUPE = "commerciaux@lidis.fr";
 const DRIVE_CATALOGUES = "0AEfFJMap70CUUk9PVA";
 const NOUVEAU_JOURS = 30;
 // Dossier « Appli LIDIS – Administration » : sa liste est fournie à l'app quand le Drive ne la donne pas aux commerciaux.
-const DOSSIER_ADMIN = "1RTOgdaWhUQoVQt9mmb6Cu4NmuwPaB-T1"; // un document est une « nouveauté » pendant 30 jours après sa mise en ligne
+const DOSSIER_ADMIN = "1RTOgdaWhUQoVQt9mmb6Cu4NmuwPaB-T1";
+// Google Sheet des messages et de la bannière (lu pour les tablettes qui n'y ont pas accès directement).
+const SHEET_MESSAGES = "14MDMKWNH27y0KEAcOEbE1cp_DRebNoLzUeiDJAVkBFs"; // un document est une « nouveauté » pendant 30 jours après sa mise en ligne
 
 function doPost(e) {
   try {
@@ -22,6 +24,8 @@ function doPost(e) {
     const email = identifier_(body.token);
     if (!email || !email.toLowerCase().endsWith("@" + DOMAINE)) return reponse_({ ok: false, error: "auth" });
     if (body.action === "admin") return reponse_({ ok: true, files: listeAdmin_() });
+    if (body.action === "fichier") return reponse_(fichierAdmin_(String(body.id || "")));
+    if (body.action === "messages") return reponse_({ ok: true, csv: messagesCsv_() });
     const journal = preparer();
     const ev = (body.events || []).slice(0, 2000);
     if (ev.length) {
@@ -49,6 +53,21 @@ function listeAdmin_() {
       modifiedTime: f.getLastUpdated().toISOString(), createdTime: f.getDateCreated().toISOString() });
   }
   return out;
+}
+
+/** Contenu d'un fichier du dossier d'administration (et seulement de ce dossier), en base64. */
+function fichierAdmin_(id) {
+  const f = DriveApp.getFileById(id), ps = f.getParents();
+  let ok = false; while (ps.hasNext()) if (ps.next().getId() === DOSSIER_ADMIN) ok = true;
+  if (!ok) return { ok: false, error: "fichier hors du dossier d'administration" };
+  const b = f.getBlob();
+  return { ok: true, mime: b.getContentType(), b64: Utilities.base64Encode(b.getBytes()) };
+}
+
+/** Premier onglet du Sheet des messages, au format CSV. */
+function messagesCsv_() {
+  const v = SpreadsheetApp.openById(SHEET_MESSAGES).getSheets()[0].getDataRange().getDisplayValues();
+  return v.map(r => r.map(c => /[",\n\r]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c).join(",")).join("\n");
 }
 
 function identifier_(jeton) {
