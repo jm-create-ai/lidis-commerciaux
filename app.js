@@ -147,6 +147,7 @@ async function sync() {
         const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action: "admin" }) });
         const j = await r.json();
         if (j && j.ok && Array.isArray(j.files)) { for (const f of j.files) if (!all.some(x => x.id === f.id)) all.push({ ...f, parents: ["__admin"], admin: true }); adminVia = "script"; }
+        else { adminVia = j && j.ok ? "script de suivi à mettre à jour" : "script : " + ((j && j.error) || "réponse invalide"); reportError("Dossier admin", adminVia); }
       } catch (e) { reportError("Dossier admin", e); }
     }
     ls.set("adminState", `Dossier admin : ${all.filter(f => f.admin).length} fichier(s) (${adminVia}).`);
@@ -956,7 +957,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v35";
+const APPV = "v36";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
