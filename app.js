@@ -113,7 +113,7 @@ function progress(frac, text) {
   if (text) $("state").textContent = text;
 }
 async function sync() {
-  if (syncing) return; syncing = true;
+  if (syncing) return; syncing = true; offBadge();
   $("prompt").classList.add("hidden"); $("syncBtn").disabled = true;
   $("loginBtn").disabled = true; $("loginBtn").textContent = "Connexion en cours…"; $("helloMsg").textContent = "";
   try {
@@ -158,7 +158,8 @@ async function sync() {
     ls.set("msgState", sheetErr || `Messages et bannière à jour (${rows.length} lignes)`);
     // Stock & DDM : le fichier « Stock…csv » le plus récent du dossier d'administration
     const stockF = all.filter(f => f.admin && /stock/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
-    if (stockF) { try { await loadStock(stockF); } catch (e) { reportError("Stock", e); } }
+    if (stockF) { try { await loadStock(stockF); ls.set("stockState", ""); } catch (e) { reportError("Stock", e); ls.set("stockState", "Stock illisible (" + (e.message || "erreur") + ")."); flushTrack(); } }
+    else ls.set("stockState", stock ? "" : "Stock : aucun fichier trouvé dans le dossier d'administration.");
     showStockBtn();
     // Ce qui a changé
     const old = new Map(index.map(f => [f.id, f])), stored = new Set(await keys("files"));
@@ -227,7 +228,7 @@ async function sync() {
     if (!index.length) { showHello(); $("helloMsg").textContent = e.message || "Échec de la connexion."; }
   } finally {
     flushTrack();
-    syncing = false; $("syncBtn").disabled = false;
+    syncing = false; $("syncBtn").disabled = false; offBadge();
     $("loginBtn").textContent = "Se connecter avec Google"; $("loginBtn").disabled = !$("cgu").checked;
   }
 }
@@ -419,7 +420,9 @@ function render() {
   if (nq.length >= 3) { $("textHits").innerHTML = '<p class="foot">Recherche dans le contenu…</p>'; searchText(q); }
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
   $("who").textContent = (ls.get("email") ? "Connecté : " + ls.get("email") + " · " : "") + "Version " + APPV + (offlineReady === null ? "" : offlineReady ? " · Hors ligne : prêt ✓" : " · Hors ligne : pas encore prêt") + " ·";
-  $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""}`;
+  const st = stock ? `Stock du ${new Date(stock.at).toLocaleDateString("fr-FR")} (${Object.values(stock.w).reduce((n, l) => n + l.length, 0).toLocaleString("fr-FR")} lignes).` : (ls.get("stockState") || "");
+  $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""} ${st}`;
+  offBadge();
 }
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
 let qt; $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(render, 250); });
@@ -916,18 +919,33 @@ async function checkOffline() {
 }
 navigator.serviceWorker && navigator.serviceWorker.addEventListener("controllerchange", () => checkOffline());
 // Pastille dans la barre du haut : verte quand l'app s'ouvre sans réseau, jaune tant qu'elle s'y prépare
-function offBadge() {
-  const b = $("offBadge"); if (!b || offlineReady === null) return;
-  b.classList.remove("hidden"); b.classList.toggle("ok", offlineReady); b.classList.toggle("wait", !offlineReady);
-  b.innerHTML = offlineReady ? '✓<span class="bl"> Hors ligne OK</span>' : '⏳<span class="bl"> Hors ligne en préparation</span>';
-  b.setAttribute("aria-label", offlineReady ? "Disponible hors ligne" : "Hors ligne en préparation");
+// Verte seulement quand l'app s'ouvre sans réseau ET que tous les documents sont dans la tablette.
+function offState() {
+  if (offlineReady === null) return null;
+  if (!offlineReady) return "prep";
+  if (syncing) return "dl";
+  const missing = index.filter(f => shown(f) && !have.has(f.id)).length;
+  if (!ls.get("lastSync") || missing) return "miss";
+  return "ok";
 }
-$("offBadge").onclick = () => alert2(offlineReady
-  ? "L'app et vos documents sont disponibles sans réseau : vous pouvez l'utiliser chez vos clients, même en mode avion."
-  : "L'app se prépare pour fonctionner sans réseau. Gardez la connexion (Wi-Fi de préférence) jusqu'à ce que la pastille devienne verte, puis fermez et rouvrez l'app.");
+function offBadge() {
+  const b = $("offBadge"), s = offState(); if (!b || !s) return;
+  const L = { ok: ["✓", "Hors ligne OK"], prep: ["⏳", "Hors ligne en préparation"], dl: ["⏳", "Téléchargement en cours"], miss: ["⚠", "Documents incomplets"] }[s];
+  b.classList.remove("hidden"); b.classList.toggle("ok", s === "ok"); b.classList.toggle("wait", s !== "ok");
+  b.innerHTML = L[0] + '<span class="bl"> ' + L[1] + "</span>"; b.setAttribute("aria-label", L[1]);
+}
+$("offBadge").onclick = () => {
+  const s = offState(), missing = index.filter(f => shown(f) && !have.has(f.id)).length;
+  alert2({
+    ok: "L'app et tous vos documents sont dans la tablette : vous pouvez l'utiliser chez vos clients, même en mode avion.",
+    prep: "L'app se prépare pour fonctionner sans réseau. Gardez la connexion (Wi-Fi de préférence) jusqu'à ce que la pastille devienne verte, puis fermez et rouvrez l'app.",
+    dl: "Les documents se téléchargent. Gardez l'app ouverte, en Wi-Fi, jusqu'à ce que la pastille devienne verte.",
+    miss: `${missing} document(s) ne sont pas encore dans la tablette. Touchez « Mettre à jour » en Wi-Fi et attendez la pastille verte.`
+  }[s] || "");
+};
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v33";
+const APPV = "v34";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
