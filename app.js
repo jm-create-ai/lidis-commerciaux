@@ -260,11 +260,11 @@ function pdfWorker(kind) {
 async function pdfFrom(blob, kind = "view") {
   const worker = pdfWorker(kind);
   if (blob.size < 3e6 || !pdfjsLib.PDFDataRangeTransport)
-    return pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), worker }).promise;
+    return pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), worker, isEvalSupported: false }).promise;
   const t = new pdfjsLib.PDFDataRangeTransport(blob.size, null);
   t.abort = () => { t.dead = true; };
   t.requestDataRange = (b, e) => blob.slice(b, e).arrayBuffer().then(buf => { if (!t.dead) t.onDataRange(b, new Uint8Array(buf)); });
-  return pdfjsLib.getDocument({ range: t, worker, rangeChunkSize: 524288, disableAutoFetch: true, disableStream: true }).promise;
+  return pdfjsLib.getDocument({ range: t, worker, isEvalSupported: false, rangeChunkSize: 524288, disableAutoFetch: true, disableStream: true }).promise;
 }
 const viewerOpen = () => !$("viewer").classList.contains("hidden");
 const waitViewerClosed = async () => { while (viewerOpen()) await new Promise(r => setTimeout(r, 800)); };
@@ -1005,7 +1005,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v39";
+const APPV = "v40";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
