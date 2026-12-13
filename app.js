@@ -925,7 +925,36 @@ function stockInfo() {
   if (!stock) return "Le stock n'est pas encore disponible : il arrive avec la mise à jour quotidienne.";
   const d = new Date(stock.at), age = Date.now() - stock.at;
   const txt = `Stock ${name ? name + " " : ""}au ${d.toLocaleDateString("fr-FR")} à ${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}. Les DDM dépassées ne sont pas comptées.`;
-  return age > 36 * 3600e3 ? `<span class="warn">${esc(txt)} Ce stock date de plus d'un jour : faites une mise à jour dès que vous avez du réseau.</span>` : esc(txt);
+  const f = fraicheur(stock.at);
+  if (f.perime) return `<span class="warn">${esc(txt)} Un stock plus récent devrait être disponible : faites une mise à jour dès que vous avez du réseau.</span>`;
+  if (f.pause) return esc(txt) + `<br><span class="note">Pas de nouveau stock le week-end ni les jours fériés : celui-ci reste valable jusqu'à l'export de ${f.jour} soir.</span>`;
+  return esc(txt);
+}
+/* Le stock est exporté les soirs de jours ouvrés (lundi-vendredi hors fériés). Le stock d'un jour reste valable
+   jusqu'à l'export du jour ouvré suivant (lundi soir pour celui du vendredi). Alerte le lendemain de cet export, à midi. */
+function paques(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114; return new Date(y, Math.floor(n / 31) - 1, (n % 31) + 1);
+}
+const feries = {};
+function ferie(d) {
+  const y = d.getFullYear();
+  if (!feries[y]) {
+    const p = paques(y), j = x => (x.getMonth() + 1) + "-" + x.getDate(), plus = n => { const x = new Date(p); x.setDate(x.getDate() + n); return j(x); };
+    feries[y] = new Set(["1-1", "5-1", "5-8", "7-14", "8-15", "11-1", "11-11", "12-25", plus(1), plus(39), plus(50)]);
+  }
+  return feries[y].has((d.getMonth() + 1) + "-" + d.getDate());
+}
+const ouvre = d => d.getDay() > 0 && d.getDay() < 6 && !ferie(d);
+function fraicheur(at, now = Date.now()) {
+  const jour = t => { const x = new Date(t - 6 * 3600e3); x.setHours(0, 0, 0, 0); return x; }; // un export après minuit compte pour la veille
+  const next = jour(at); do next.setDate(next.getDate() + 1); while (!ouvre(next));
+  const alerte = new Date(next); alerte.setDate(alerte.getDate() + 1); alerte.setHours(12, 0, 0, 0);
+  const finNext = new Date(next); finNext.setHours(23, 59, 0, 0);
+  const auj = jour(now), suite = new Date(jour(at)); suite.setDate(suite.getDate() + 1);
+  const pause = now <= finNext.getTime() && next.getTime() - suite.getTime() > 0 && auj.getTime() >= suite.getTime(); // un week-end ou un férié sépare ce stock du prochain, et on y est
+  return { perime: now > alerte.getTime(), pause, jour: next.toLocaleDateString("fr-FR", { weekday: "long" }) };
 }
 function renderStock() {
   const wh = ls.get("wh");
@@ -1005,7 +1034,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v40";
+const APPV = "v41";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
