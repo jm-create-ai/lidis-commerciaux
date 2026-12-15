@@ -7,7 +7,7 @@
 const DOMAINE = "lidis.fr";
 const CONSERVATION_MOIS = 12; // les lignes plus anciennes sont effacées par purger()
 // Destinataires du récapitulatif du lundi (séparés par des virgules). Ajoutez l'adresse de Julien.
-const DESTINATAIRES = "jmherve@lidis.fr";
+const DESTINATAIRES = "jmherve@lidis.fr,tberbinau@lidis.fr,jpeyrefiche@lidis.fr";
 // Groupe Google des commerciaux : sert à repérer qui n'a pas lu une nouveauté (ou ne s'est jamais connecté).
 const GROUPE = "commerciaux@lidis.fr";
 // Drive partagé « Catalogue en cours » : sert à lister les documents disponibles (tops, flops, nouveautés).
