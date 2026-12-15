@@ -6,7 +6,7 @@
  */
 const DOMAINE = "lidis.fr";
 const CONSERVATION_MOIS = 12; // les lignes plus anciennes sont effacées par purger()
-// Destinataires du récapitulatif du lundi (séparés par des virgules). Ajoutez l'adresse de Julien.
+// Destinataires du récapitulatif du lundi (séparés par des virgules).
 const DESTINATAIRES = "jmherve@lidis.fr,tberbinau@lidis.fr,jpeyrefiche@lidis.fr";
 // Groupe Google des commerciaux : sert à repérer qui n'a pas lu une nouveauté (ou ne s'est jamais connecté).
 const GROUPE = "commerciaux@lidis.fr";
@@ -258,57 +258,71 @@ function recapHebdo() {
     .filter(x => x.n < N / 2).sort((a, b) => a.n - b.n || a.d.enLigne - b.d.enLigne).slice(0, 10);
   const topP = Object.keys(partages).sort((a, b) => partages[b] - partages[a]).slice(0, 10);
 
+  // Semaine précédente (pour les évolutions)
+  const d14 = new Date(now - 14 * 864e5), prev = { actifs: new Set(), doc: 0, part: 0 };
+  for (const [date, c0, evt] of data) {
+    if (!(date instanceof Date) || date < d14 || date >= d7 || !c0) continue;
+    const c = String(c0).toLowerCase();
+    if (evt === "ouverture" && coms.includes(c)) prev.actifs.add(c);
+    if (evt === "document") prev.doc++;
+    if (evt === "partage") prev.part++;
+  }
+
+  // Ouvertures jour par jour sur les 7 derniers jours (hier compris, aujourd'hui exclu)
+  const jourCle = d => Utilities.formatDate(d, tz, "yyyy-MM-dd"), parJour = {};
+  for (const [date, , evt] of data) if (date instanceof Date && date >= d14 && evt === "ouverture") parJour[jourCle(date)] = (parJour[jourCle(date)] || 0) + 1;
+  const JOURS = ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"], jours = [];
+  for (let i = 7; i >= 1; i--) {
+    const d = new Date(now - i * 864e5), dow = +Utilities.formatDate(d, tz, "u") % 7;
+    jours.push({ l: JOURS[dow] + " " + Utilities.formatDate(d, tz, "dd"), n: parJour[jourCle(d)] || 0, weekend: dow === 0 || dow === 6 });
+  }
+
   // Mise en forme
-  const f = d => d ? Utilities.formatDate(d, tz, "dd/MM 'à' HH:mm") : "jamais";
+  const f = d => d ? Utilities.formatDate(d, tz, "dd/MM 'à' HH:mm") : "";
   const fj = d => d ? Utilities.formatDate(d, tz, "dd/MM") : "";
-  const esc = v => String(v).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-  const td = "padding:6px 10px;border-bottom:1px solid #e3e6f2;vertical-align:top;";
-  const th = "padding:8px 10px;background:#28346f;color:#fff;text-align:left;";
-  const table = (head, rows, vide) => rows.length ? `<table style="border-collapse:collapse;width:100%;font-size:14px;margin:6px 0 18px"><tr>${head.map(h => `<th style="${th}">${h}</th>`).join("")}</tr>${rows.map(r => `<tr>${r.map(v => `<td style="${td}">${v}</td>`).join("")}</tr>`).join("")}</table>` : `<p style="color:#5d6584;font-size:14px">${vide || "Rien cette semaine."}</p>`;
-  const h2 = (t, sous) => `<h2 style="color:#28346f;font-size:17px;margin:24px 0 2px">${t}</h2>${sous ? `<p style="color:#5d6584;font-size:13px;margin:0 0 4px">${sous}</p>` : ""}`;
-  const noms = coms.concat(Object.keys(com).filter(c => !coms.includes(c))).sort((a, b) => ((com[b] || {}).ouv || 0) - ((com[a] || {}).ouv || 0) || a.localeCompare(b));
   const actifs = coms.filter(c => com[c] && com[c].ouv > 0);
-
-  let alertes = "";
-  const jamais = coms.filter(c => !com[c]);
-  if (jamais.length) alertes += `<li><b>Jamais connecté à l'app :</b> ${jamais.map(c => esc(nom_(c))).join(", ")}</li>`;
-  const inactifs = coms.filter(c => com[c] && com[c].ouv === 0);
-  if (inactifs.length) alertes += `<li><b>Aucune ouverture de l'app cette semaine :</b> ${inactifs.map(c => esc(nom_(c))).join(", ")}</li>`;
-  const nl = Object.keys(nonLu).filter(c => com[c]);
-  if (nl.length) alertes += `<li><b>Nouveautés pas encore consultées :</b><ul>${nl.map(c => `<li>${esc(nom_(c))} : ${nonLu[c].map(esc).join(", ")}</li>`).join("")}</ul></li>`;
-  const retard = coms.filter(c => com[c] && (!com[c].maj || com[c].maj < d3));
-  if (retard.length) alertes += `<li><b>Pas de mise à jour depuis plus de 3 jours :</b> ${retard.map(c => esc(nom_(c)) + " (" + f(com[c].maj) + ")").join(", ")}</li>`;
-  const errNoms = Object.keys(erreurs);
-  if (errNoms.length) alertes += `<li><b>Erreurs signalées par l'app :</b><ul>${errNoms.map(c => `<li>${esc(nom_(c))} : ${erreurs[c].n} erreur(s), dernière « ${esc(erreurs[c].last)} »</li>`).join("")}</ul></li>`;
-  if (driveErr) alertes += `<li><b>Liste des documents indisponible</b> (tops, flops et nouveautés incomplets) : ${esc(driveErr)}</li>`;
-
   const nbNouvLus = c => nouv.filter(d => (prem[d.titre] || {})[c]).length;
-  const lignesNouv = nouv.map(d => {
-    const m = prem[d.titre] || {}, ds = coms.map(c => m[c]).filter(Boolean).sort((a, b) => a - b);
-    const premier = ds.length ? Object.keys(m).find(c => +m[c] === +ds[0]) : "";
-    const delais = ds.map(x => (x - d.enLigne) / 864e5), med = delais.length ? delais[Math.floor((delais.length - 1) / 2)] : null;
-    return [esc(d.titre) + `<br><span style="color:#5d6584;font-size:12px">${esc(d.rub)}</span>`, fj(d.enLigne), `<b>${ds.length}</b> / ${N}`,
-      ds.length ? `${f(ds[0])}<br><span style="color:#5d6584;font-size:12px">${esc(nom_(premier))}</span>` : `<span style="color:#b3261e">pas encore lu</span>`,
-      med == null ? "" : med < 1 ? "moins d'1 jour" : Math.round(med) + " j"];
-  });
+  // Dernier jour ouvré avant aujourd'hui : une mise à jour depuis ce jour-là est « à jour » (le week-end ne compte pas)
+  const ouvre = new Date(now); ouvre.setHours(0, 0, 0, 0);
+  do ouvre.setDate(ouvre.getDate() - 1); while ([0, 6].includes(+Utilities.formatDate(ouvre, tz, "u") % 7));
+  const etat = x => !x || !x.maj ? "jamais" : x.maj >= ouvre ? "ok" : x.maj >= d3 ? "moyen" : "retard";
 
-  const html = `<div style="font-family:Arial,sans-serif;color:#1d2338;max-width:720px">
-    <div style="background:#28346f;color:#fff;padding:16px 20px;border-bottom:4px solid #f3b509;border-radius:8px 8px 0 0">
-      <div style="font-size:20px;font-weight:bold">App LIDIS · récapitulatif de la semaine</div>
-      <div style="opacity:.85;font-size:14px">Du ${Utilities.formatDate(d7, tz, "dd/MM")} au ${Utilities.formatDate(now, tz, "dd/MM/yyyy")}</div></div>
-    <p style="font-size:15px;line-height:1.5"><b>${actifs.length}</b> commercial(aux) actif(s) sur ${N} ·
-      <b>${Object.values(com).reduce((s, x) => s + x.doc, 0)}</b> documents consultés ·
-      <b>${Object.values(com).reduce((s, x) => s + x.part, 0)}</b> partages aux clients ·
-      <b>${nouv.length}</b> nouveauté(s) en ligne depuis 30 jours.</p>
-    ${alertes ? h2("À surveiller") + `<ul style="font-size:14px;line-height:1.5">${alertes}</ul>` : ""}
-    ${h2("Par commercial")}${table(["Commercial", "Ouvertures", "Documents", "Partages", "Nouveautés lues", "Dernière mise à jour"],
-      noms.map(c => { const x = com[c] || { ouv: 0, doc: 0, part: 0 }; return [esc(nom_(c)), x.ouv, x.doc, x.part, nouv.length ? nbNouvLus(c) + " / " + nouv.length : "–", f(x.maj)]; }))}
-    ${h2("Tops de la semaine", "Les 10 documents les plus consultés")}${table(["Document", "Consultations", "Commerciaux"], top.map(k => [esc(k), vues[k], lecteurs[k].size + " / " + N]))}
-    ${h2("Flops", "Documents en ligne depuis plus d'une semaine, ouverts par moins de la moitié des commerciaux sur 30 jours (hors fiches techniques)")}${table(["Document", "Rubrique", "En ligne depuis", "Commerciaux (30 j)"], flop.map(x => [esc(x.d.titre), esc(x.d.rub), fj(x.d.enLigne), x.n ? x.n + " / " + N : `<span style="color:#b3261e">aucun</span>`]), driveErr ? "Liste des documents indisponible." : "Aucun flop : chaque document a été ouvert par au moins la moitié des commerciaux.")}
-    ${h2("Nouveautés et premières lectures", "Documents mis en ligne depuis 30 jours : qui les a lus, et en combien de temps")}${table(["Document", "En ligne le", "Lu par", "Première lecture", "Délai médian"], lignesNouv, "Aucune nouveauté depuis 30 jours.")}
-    ${h2("Pages partagées aux clients")}${table(["Document", "Partages"], topP.map(k => [esc(k), partages[k]]))}
-    <p style="font-size:12px;color:#5d6584">Détail : <a href="${ss.getUrl()}">Sheet Suivi appli LIDIS</a>, onglets Synthèse, Lectures (date de première lecture de chaque document par commercial) et Journal.</p></div>`;
-  MailApp.sendEmail({ to: DESTINATAIRES, subject: "App LIDIS · récap semaine du " + Utilities.formatDate(d7, tz, "dd/MM"), htmlBody: html });
+  const alertes = [];
+  const jamais = coms.filter(c => !com[c]);
+  if (jamais.length) alertes.push({ niveau: "rouge", titre: "Jamais connecté à l'app", items: jamais.map(nom_) });
+  const inactifs = coms.filter(c => com[c] && com[c].ouv === 0);
+  if (inactifs.length) alertes.push({ niveau: "rouge", titre: "Aucune ouverture de l'app cette semaine", items: inactifs.map(nom_) });
+  const retard = coms.filter(c => com[c] && (!com[c].maj || com[c].maj < d3));
+  if (retard.length) alertes.push({ niveau: "orange", titre: "Pas de mise à jour depuis plus de 3 jours", items: retard.map(c => nom_(c) + " (" + (f(com[c].maj) || "jamais") + ")") });
+  const nl = Object.keys(nonLu).filter(c => com[c]);
+  if (nl.length) alertes.push({ niveau: "orange", titre: "Nouveautés pas encore consultées", items: nl.map(c => nom_(c) + " : " + nonLu[c].join(", ")) });
+  const errNoms = Object.keys(erreurs);
+  if (errNoms.length) alertes.push({ niveau: "orange", titre: "Erreurs signalées par l'app", items: errNoms.map(c => `${nom_(c)} : ${erreurs[c].n} erreur(s), dernière « ${erreurs[c].last} »`) });
+  if (driveErr) alertes.push({ niveau: "orange", titre: "Liste des documents indisponible (tops, flops et nouveautés incomplets)", items: [driveErr] });
+
+  const noms = coms.concat(Object.keys(com).filter(c => !coms.includes(c)));
+  const m = {
+    periode: "Du " + Utilities.formatDate(d7, tz, "dd/MM") + " au " + Utilities.formatDate(now, tz, "dd/MM/yyyy"),
+    N, actifs: actifs.length, actifsPrev: prev.actifs.size,
+    docs: { n: Object.values(com).reduce((s, x) => s + x.doc, 0), prev: prev.doc },
+    partages: { n: Object.values(com).reduce((s, x) => s + x.part, 0), prev: prev.part, liste: topP.map(k => ({ titre: k, n: partages[k] })) },
+    nouvLus: { lus: coms.reduce((s, c) => s + nbNouvLus(c), 0), total: N * nouv.length }, nbNouv: nouv.length,
+    jours, alertes,
+    commerciaux: noms.map(c => { const x = com[c] || { ouv: 0, doc: 0, part: 0 };
+      return { nom: nom_(c), doc: x.doc, ouv: x.ouv, part: x.part, nouvLus: nbNouvLus(c), nouvTot: nouv.length, maj: f(x.maj), majEtat: etat(com[c]) }; })
+      .sort((a, b) => b.doc - a.doc || b.ouv - a.ouv || a.nom.localeCompare(b.nom)),
+    top: top.map(k => ({ titre: k, n: vues[k], lecteurs: lecteurs[k].size })),
+    flop: flop.map(x => ({ titre: x.d.titre, rub: x.d.rub, depuis: fj(x.d.enLigne), n: x.n })),
+    nouveautes: nouv.map(d => {
+      const mm = prem[d.titre] || {}, ds = coms.map(c => mm[c]).filter(Boolean).sort((a, b) => a - b);
+      const premier = ds.length ? Object.keys(mm).find(c => +mm[c] === +ds[0]) : "";
+      const delais = ds.map(x => (x - d.enLigne) / 864e5), med = delais.length ? delais[Math.floor((delais.length - 1) / 2)] : null;
+      return { titre: d.titre, rub: d.rub, le: fj(d.enLigne), lus: ds.length, premier: f(ds[0]), premierNom: premier ? nom_(premier) : "",
+        med: med == null ? "" : med < 1 ? "moins d'1 jour" : Math.round(med) + " j" };
+    }),
+    url: ss.getUrl(), driveErr
+  };
+  MailApp.sendEmail({ to: DESTINATAIRES, subject: "App LIDIS · récap semaine du " + Utilities.formatDate(d7, tz, "dd/MM"), htmlBody: recapHtml_(m) });
 }
 
 /** À lancer une fois : programme le récap chaque lundi à 7 h et la purge le 1er de chaque mois. */
@@ -316,4 +330,100 @@ function installer() {
   for (const t of ScriptApp.getProjectTriggers()) if (["recapHebdo", "purger"].includes(t.getHandlerFunction())) ScriptApp.deleteTrigger(t);
   ScriptApp.newTrigger("recapHebdo").timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(7).create();
   ScriptApp.newTrigger("purger").timeBased().onMonthDay(1).atHour(3).create();
+}
+
+/** Mise en forme du récap hebdo (e-mail HTML compatible Gmail / Outlook : tableaux et styles en ligne, pas d'images). */
+function recapHtml_(m) {
+  const NAVY = "#28346f", GOLD = "#f3b509", MUTE = "#5d6584", LINE = "#e3e6f2", BG = "#f4f5fa";
+  const OK = "#1f8a4c", WARN = "#d97706", BAD = "#b3261e";
+  const esc = v => String(v == null ? "" : v).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+  const bar = (p, col, h) => { p = Math.max(0, Math.min(100, p)); h = h || 10;
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr>`
+      + (p > 0 ? `<td width="${p}%" style="background:${col};height:${h}px;border-radius:${h / 2}px;font-size:0;line-height:0">&nbsp;</td>` : "")
+      + (p < 100 ? `<td style="background:${BG};height:${h}px;font-size:0;line-height:0">&nbsp;</td>` : "") + `</tr></table>`; };
+  const delta = (n, prev) => {
+    if (prev == null) return "";
+    const d = n - prev; if (!d) return `<span style="color:${MUTE};font-size:12px">= semaine préc.</span>`;
+    const up = d > 0; return `<span style="color:${up ? OK : BAD};font-size:12px;font-weight:bold">${up ? "▲" : "▼"} ${Math.abs(d)}</span> <span style="color:${MUTE};font-size:12px">vs sem. préc.</span>`;
+  };
+  const section = (titre, sous, corps) => `<tr><td style="padding:22px 24px 4px"><div style="font-size:17px;font-weight:bold;color:${NAVY}">${titre}</div>`
+    + (sous ? `<div style="font-size:12px;color:${MUTE};margin-top:2px">${sous}</div>` : "") + `</td></tr><tr><td style="padding:8px 24px 0">${corps}</td></tr>`;
+  const vide = t => `<div style="font-size:13px;color:${MUTE};padding:6px 0">${t}</div>`;
+
+  // 1. Indicateurs clés
+  const tuile = (val, lib, extra, jauge) => `<td width="25%" valign="top" style="padding:6px">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff;border:1px solid ${LINE};border-top:4px solid ${GOLD};border-radius:8px">
+    <tr><td style="padding:12px 12px 10px"><div style="font-size:26px;font-weight:bold;color:${NAVY};line-height:1.1">${val}</div>
+    <div style="font-size:12px;color:${MUTE};margin:3px 0 7px">${lib}</div>${jauge || ""}<div style="margin-top:6px">${extra || "&nbsp;"}</div></td></tr></table></td>`;
+  const tauxNouv = pct(m.nouvLus.lus, m.nouvLus.total);
+  const kpi = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+    ${tuile(`${m.actifs}<span style="font-size:15px;color:${MUTE}"> / ${m.N}</span>`, "commerciaux actifs", delta(m.actifs, m.actifsPrev), bar(pct(m.actifs, m.N), m.actifs >= m.N * 0.8 ? OK : m.actifs >= m.N / 2 ? WARN : BAD, 6))}
+    ${tuile(m.docs.n, "documents consultés", delta(m.docs.n, m.docs.prev))}
+    ${tuile(m.partages.n, "pages partagées aux clients", delta(m.partages.n, m.partages.prev))}
+    ${tuile(m.nouvLus.total ? tauxNouv + "<span style=\"font-size:15px\"> %</span>" : "–", "des nouveautés lues", m.nouvLus.total ? `<span style="color:${MUTE};font-size:12px">${m.nbNouv} nouveauté(s) sur 30 j</span>` : "", m.nouvLus.total ? bar(tauxNouv, tauxNouv >= 80 ? OK : tauxNouv >= 50 ? WARN : BAD, 6) : "")}
+  </tr></table>`;
+
+  // 2. Activité jour par jour (histogramme vertical)
+  const maxJ = Math.max(1, ...m.jours.map(j => j.n)), H = 70;
+  const histo = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fff;border:1px solid ${LINE};border-radius:8px"><tr>`
+    + m.jours.map(j => { const h = Math.max(j.n ? 4 : 0, Math.round(H * j.n / maxJ));
+      return `<td valign="bottom" align="center" style="padding:12px 4px 4px;width:${(100 / m.jours.length).toFixed(1)}%">
+        <div style="font-size:12px;font-weight:bold;color:${NAVY};margin-bottom:3px">${j.n || ""}</div>
+        <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto"><tr><td style="width:30px;height:${H - h}px;font-size:0;line-height:0">&nbsp;</td></tr>
+        <tr><td style="width:30px;height:${h}px;background:${j.weekend ? "#b9c0dc" : NAVY};border-radius:4px 4px 0 0;font-size:0;line-height:0">&nbsp;</td></tr></table></td>`; }).join("")
+    + `</tr><tr>` + m.jours.map(j => `<td align="center" style="padding:4px 2px 10px;font-size:11px;color:${MUTE};border-top:1px solid ${LINE}">${esc(j.l)}</td>`).join("") + `</tr></table>`;
+
+  // 3. Points d'attention
+  const alertes = m.alertes.length ? m.alertes.map(a => { const col = a.niveau === "rouge" ? BAD : WARN, fond = a.niveau === "rouge" ? "#fdecea" : "#fff4e0";
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:8px;background:${fond};border-left:4px solid ${col};border-radius:6px"><tr><td style="padding:10px 12px">
+      <div style="font-size:14px;font-weight:bold;color:${col}">${esc(a.titre)} <span style="background:${col};color:#fff;border-radius:10px;padding:1px 8px;font-size:12px">${a.items.length}</span></div>
+      <div style="font-size:13px;color:#1d2338;margin-top:5px;line-height:1.6">${a.items.map(esc).join(" · ")}</div></td></tr></table>`; }).join("")
+    : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#e8f5ee;border-left:4px solid ${OK};border-radius:6px"><tr><td style="padding:10px 12px;font-size:14px;color:${OK};font-weight:bold">✓ Rien à signaler cette semaine</td></tr></table>`;
+
+  // 4. Par commercial
+  const maxDoc = Math.max(1, ...m.commerciaux.map(c => c.doc));
+  const pastille = e => ({ ok: [OK, "à jour"], moyen: [WARN, "1 à 3 j"], retard: [BAD, "+ de 3 j"], jamais: [BAD, "jamais"] }[e]);
+  const th = t => `<td style="padding:6px 6px;font-size:11px;color:${MUTE};text-transform:uppercase;letter-spacing:.3px;border-bottom:2px solid ${LINE}">${t}</td>`;
+  const comms = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px"><tr>${th("Commercial")}${th("Documents consultés")}${th("Ouv.")}${th("Part.")}${th("Nouveautés")}${th("Mise à jour")}</tr>`
+    + m.commerciaux.map(c => { const [col, lib] = pastille(c.majEtat);
+      return `<tr><td style="padding:8px 6px;border-bottom:1px solid ${LINE};font-weight:bold;white-space:nowrap">${esc(c.nom)}</td>
+      <td style="padding:8px 6px;border-bottom:1px solid ${LINE};width:34%"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td>${bar(pct(c.doc, maxDoc), NAVY, 10)}</td><td width="30" align="right" style="font-weight:bold;color:${NAVY}">${c.doc}</td></tr></table></td>
+      <td align="center" style="padding:8px 4px;border-bottom:1px solid ${LINE}">${c.ouv}</td>
+      <td align="center" style="padding:8px 4px;border-bottom:1px solid ${LINE}">${c.part}</td>
+      <td align="center" style="padding:8px 4px;border-bottom:1px solid ${LINE};color:${c.nouvTot && c.nouvLus < c.nouvTot ? WARN : "#1d2338"}">${c.nouvTot ? c.nouvLus + "/" + c.nouvTot : "–"}</td>
+      <td style="padding:8px 6px;border-bottom:1px solid ${LINE};white-space:nowrap"><span style="color:${col};font-size:15px">●</span> <span style="font-size:12px">${esc(c.maj || lib)}</span></td></tr>`; }).join("") + `</table>`;
+
+  // 5. Tops, flops, nouveautés, partages
+  const ligneBar = (titre, sous, p, col, val) => `<tr><td style="padding:7px 0;border-bottom:1px solid ${LINE}">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-size:13px;font-weight:bold;color:#1d2338">${esc(titre)}${sous ? `<span style="font-weight:normal;color:${MUTE};font-size:12px"> · ${sous}</span>` : ""}</td>
+    <td align="right" style="font-size:13px;font-weight:bold;color:${col};white-space:nowrap;padding-left:8px">${val}</td></tr>
+    <tr><td colspan="2" style="padding-top:5px">${bar(p, col, 8)}</td></tr></table></td></tr>`;
+  const liste = rows => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows}</table>`;
+  const maxTop = Math.max(1, ...m.top.map(t => t.n));
+  const tops = m.top.length ? liste(m.top.map((t, i) => ligneBar(`${i + 1}. ${t.titre}`, `${t.lecteurs}/${m.N} commerciaux`, pct(t.n, maxTop), NAVY, t.n + " vues")).join("")) : vide("Aucune consultation cette semaine.");
+  const flops = m.flop.length ? liste(m.flop.map(f => ligneBar(f.titre, esc(f.rub) + " · en ligne depuis le " + esc(f.depuis), pct(f.n, m.N), f.n ? WARN : BAD, f.n ? f.n + "/" + m.N : "aucun")).join(""))
+    : vide(m.driveErr ? "Liste des documents indisponible." : "Aucun flop : chaque document a été ouvert par au moins la moitié des commerciaux.");
+  const nouv = m.nouveautes.length ? liste(m.nouveautes.map(d => { const p = pct(d.lus, m.N);
+    return ligneBar(d.titre, `${esc(d.rub)} · en ligne le ${esc(d.le)}` + (d.premier ? ` · 1<sup>re</sup> lecture ${esc(d.premier)} (${esc(d.premierNom)})` : "") + (d.med ? ` · délai médian ${esc(d.med)}` : ""),
+      p, p >= 80 ? OK : p >= 50 ? WARN : BAD, d.lus ? `lu par ${d.lus}/${m.N}` : "pas encore lu"); }).join("")) : vide("Aucune nouveauté depuis 30 jours.");
+  const maxP = Math.max(1, ...m.partages.liste.map(t => t.n));
+  const parts = m.partages.liste.length ? liste(m.partages.liste.map(t => ligneBar(t.titre, "", pct(t.n, maxP), "#c48f00", t.n + " partage" + (t.n > 1 ? "s" : ""))).join("")) : vide("Aucun partage cette semaine.");
+
+  return `<div style="background:${BG};padding:16px 0;font-family:Arial,Helvetica,sans-serif;color:#1d2338">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;margin:0 auto;background:#fff;border-radius:10px;overflow:hidden">
+  <tr><td style="background:${NAVY};border-bottom:4px solid ${GOLD};padding:18px 24px">
+    <div style="font-size:12px;color:${GOLD};font-weight:bold;letter-spacing:1px">LIDIS · ESPACE COMMERCIAL</div>
+    <div style="font-size:21px;color:#fff;font-weight:bold;margin-top:4px">Récapitulatif de la semaine</div>
+    <div style="font-size:13px;color:#c9cfe6;margin-top:2px">${esc(m.periode)}</div></td></tr>
+  <tr><td style="padding:14px 18px 0">${kpi}</td></tr>
+  ${section("À surveiller", "", alertes)}
+  ${section("Activité jour par jour", "Ouvertures de l'app par l'ensemble des commerciaux", histo)}
+  ${section("Par commercial", "Classés par nombre de documents consultés · pastille : dernière mise à jour de la tablette", comms)}
+  ${section("Tops de la semaine", "Les documents les plus consultés", tops)}
+  ${section("Flops", "En ligne depuis plus d'une semaine, ouverts par moins de la moitié des commerciaux sur 30 jours (hors fiches techniques)", flops)}
+  ${section("Nouveautés", "Documents mis en ligne depuis 30 jours : part des commerciaux qui les ont lus", nouv)}
+  ${section("Pages partagées aux clients", "", parts)}
+  <tr><td style="padding:22px 24px 20px;font-size:12px;color:${MUTE}">Détail : <a href="${esc(m.url)}" style="color:${NAVY}">Sheet Suivi appli LIDIS</a> (onglets Synthèse, Lectures et Journal).</td></tr>
+  </table></div>`;
 }
