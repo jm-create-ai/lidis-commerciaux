@@ -26,6 +26,7 @@ function doPost(e) {
     if (body.action === "admin") return reponse_({ ok: true, files: listeAdmin_() });
     if (body.action === "fichier") return reponse_(fichierAdmin_(String(body.id || "")));
     if (body.action === "messages") return reponse_({ ok: true, csv: messagesCsv_() });
+    if (body.action === "dossier") return reponse_(dossierClient_(body.dossier, email));
     const journal = preparer();
     const ev = (body.events || []).slice(0, 2000);
     if (ev.length) {
@@ -217,7 +218,7 @@ function majLectures() {
  * Récapitulatif envoyé chaque lundi matin : chiffres de la semaine, alertes, activité par commercial,
  * tops et flops, nouveautés avec leurs premières lectures, pages partagées.
  */
-function recapHebdo() {
+function recapHebdo(dest) {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone();
   const j = preparer();
   const data = j.getLastRow() > 1 ? j.getRange(2, 1, j.getLastRow() - 1, 6).getValues() : [];
@@ -294,10 +295,7 @@ function recapHebdo() {
   if (inactifs.length) alertes.push({ niveau: "rouge", titre: "Aucune ouverture de l'app cette semaine", items: inactifs.map(nom_) });
   const retard = coms.filter(c => com[c] && (!com[c].maj || com[c].maj < d3));
   if (retard.length) alertes.push({ niveau: "orange", titre: "Pas de mise à jour depuis plus de 3 jours", items: retard.map(c => nom_(c) + " (" + (f(com[c].maj) || "jamais") + ")") });
-  const nl = Object.keys(nonLu).filter(c => com[c]);
-  if (nl.length) alertes.push({ niveau: "orange", titre: "Nouveautés pas encore consultées", items: nl.map(c => nom_(c) + " : " + nonLu[c].join(", ")) });
-  const errNoms = Object.keys(erreurs);
-  if (errNoms.length) alertes.push({ niveau: "orange", titre: "Erreurs signalées par l'app", items: errNoms.map(c => `${nom_(c)} : ${erreurs[c].n} erreur(s), dernière « ${erreurs[c].last} »`) });
+  // « Nouveautés pas encore consultées » et « Erreurs signalées par l'app » retirées du récap à la demande de Jean-Marie (16/12).
   if (driveErr) alertes.push({ niveau: "orange", titre: "Liste des documents indisponible (tops, flops et nouveautés incomplets)", items: [driveErr] });
 
   const noms = coms.concat(Object.keys(com).filter(c => !coms.includes(c)));
@@ -322,7 +320,12 @@ function recapHebdo() {
     }),
     url: ss.getUrl(), driveErr
   };
-  MailApp.sendEmail({ to: DESTINATAIRES, subject: "App LIDIS · récap semaine du " + Utilities.formatDate(d7, tz, "dd/MM"), htmlBody: recapHtml_(m) });
+  MailApp.sendEmail({ to: typeof dest === "string" && dest ? dest : DESTINATAIRES, subject: "App LIDIS · récap semaine du " + Utilities.formatDate(d7, tz, "dd/MM"), htmlBody: recapHtml_(m) });
+}
+
+/** Test : envoie le récap tout de suite, uniquement à Jean-Marie (les autres destinataires ne reçoivent rien). */
+function testRecapMoi() {
+  recapHebdo("jmherve@lidis.fr");
 }
 
 /** À lancer une fois : programme le récap chaque lundi à 7 h et la purge le 1er de chaque mois. */
@@ -426,4 +429,140 @@ function recapHtml_(m) {
   ${section("Pages partagées aux clients", "", parts)}
   <tr><td style="padding:22px 24px 20px;font-size:12px;color:${MUTE}">Détail : <a href="${esc(m.url)}" style="color:${NAVY}">Sheet Suivi appli LIDIS</a> (onglets Synthèse, Lectures et Journal).</td></tr>
   </table></div>`;
+}
+
+
+/* ======================= Création client (module de l'app) =======================
+ * Reçoit le dossier rempli sur la tablette, le range dans un dossier Drive privé,
+ * envoie le dossier complet à l'ADV et la fiche livraison à la logistique,
+ * et ajoute une ligne à l'onglet « Dossiers clients » de ce Sheet.
+ * Dossier envoyé depuis la version de TEST de l'app : tout part uniquement au commercial qui l'envoie.
+ */
+const ADV = "jmherve@lidis.fr";          // à remplacer par l'adresse de l'ADV avant l'ouverture aux commerciaux
+const LOGISTIQUE = "jmherve@lidis.fr";   // à remplacer par l'adresse du service logistique
+const COPIE_CLIENT = false;              // true : le client reçoit aussi sa fiche et ses CGV signées (jamais en test)
+// Dossier Drive privé des dossiers clients. Vide : créé automatiquement dans votre Drive (« Dossiers clients – app LIDIS »).
+const DOSSIER_CLIENTS = "";
+
+function dossierClient_(d, email) {
+  if (!d || !d.id || !d.f) return { ok: false, error: "dossier vide" };
+  const f = d.f, test = !!d.test, tz = Session.getScriptTimeZone();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName("Dossiers clients");
+  if (!sh) {
+    sh = ss.insertSheet("Dossiers clients");
+    sh.appendRow(["Reçu le", "Commercial", "Client", "SIRET", "Ville", "Statut", "Dossier Drive", "Test", "Identifiant"]);
+    sh.setFrozenRows(1); sh.getRange("A:A").setNumberFormat("dd/mm/yyyy hh:mm");
+  }
+  const verrou = LockService.getScriptLock(); verrou.waitLock(30000);
+  try {
+    // Déjà reçu (renvoi après une coupure réseau) : on ne recrée rien
+    const ids = sh.getLastRow() > 1 ? sh.getRange(2, 9, sh.getLastRow() - 1, 1).getValues().map(r => r[0]) : [];
+    const deja = ids.indexOf(d.id);
+    if (deja >= 0) return { ok: true, folder: sh.getRange(deja + 2, 7).getValue(), deja: true };
+
+    const racine = dossierRacine_();
+    const nom = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd") + " " + (f.raison || "Client") + " (" + (f.siret || "") + ")" + (test ? " [TEST]" : "");
+    const dos = racine.createFolder(nom);
+    const blob_ = (p, nomFichier) => {
+      if (!p || !p.data) return null;
+      const m = String(p.data).match(/^data:([^;]+);base64,(.*)$/); if (!m) return null;
+      return Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], nomFichier + (m[1] === "application/pdf" ? ".pdf" : m[1] === "image/png" ? ".png" : ".jpg"));
+    };
+    const pieces = {};
+    for (const [k, lib] of [["kbis", "Kbis"], ["rib", "RIB"], ["autre", "Autre pièce"], ["devanture", "Devanture"], ["porte", "Porte de livraison"]]) {
+      const b = blob_(d.ph && d.ph[k], lib); if (b) pieces[k] = dos.createFile(b);
+    }
+    const sig = d.sig || "";
+    const ficheHtml = ficheHtml_(d, email, tz), livHtml = livraisonHtml_(d), cgvHtml = attestationHtml_(d, email, tz);
+    const pdf = (html, n) => dos.createFile(Utilities.newBlob(html, "text/html", n + ".html").getAs("application/pdf").setName(n + ".pdf"));
+    const fiche = pdf(ficheHtml, "Fiche de création client"), liv = pdf(livHtml, "Fiche livraison"), att = pdf(cgvHtml, "Acceptation des CGV signée");
+    let cgv = null;
+    if (d.cgv && d.cgv.id) { try { cgv = DriveApp.getFileById(d.cgv.id).makeCopy("CGV acceptées.pdf", dos); } catch (e) {} }
+
+    const pref = test ? "[TEST] " : "";
+    const pj = l => l.filter(Boolean).map(x => x.getBlob());
+    const versAdv = test ? email : ADV, versLog = test ? email : LOGISTIQUE;
+    MailApp.sendEmail({ to: versAdv, replyTo: email, subject: pref + "Nouveau client à créer dans l'ERP : " + (f.raison || ""),
+      htmlBody: advMail_(d, email, dos.getUrl(), test), attachments: pj([fiche, att, cgv, pieces.kbis, pieces.rib, pieces.autre]) });
+    MailApp.sendEmail({ to: versLog, replyTo: email, subject: pref + "Fiche livraison nouveau client : " + (f.raison || "") + " – " + (f.ville || ""),
+      htmlBody: livHtml, attachments: pj([liv]) });
+    if (COPIE_CLIENT && !test && f.email) {
+      MailApp.sendEmail({ to: f.email, replyTo: email, name: "LIDIS", subject: "Votre ouverture de compte LIDIS",
+        htmlBody: "<p>Bonjour,</p><p>Merci pour votre confiance. Vous trouverez ci-joint votre fiche de création de compte et nos conditions générales de vente, signées.</p><p>L'équipe LIDIS</p>",
+        attachments: pj([fiche, att, cgv]) });
+    }
+    sh.appendRow([new Date(), email, f.raison || "", "'" + (f.siret || ""), f.ville || "", "À saisir dans l'ERP", dos.getUrl(), test ? "oui" : "", d.id]);
+    return { ok: true, folder: dos.getUrl() };
+  } finally { verrou.releaseLock(); }
+}
+
+function dossierRacine_() {
+  if (DOSSIER_CLIENTS) return DriveApp.getFolderById(DOSSIER_CLIENTS);
+  const p = PropertiesService.getScriptProperties(), id = p.getProperty("DOSSIER_CLIENTS");
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  const dos = DriveApp.createFolder("Dossiers clients – app LIDIS");
+  p.setProperty("DOSSIER_CLIENTS", dos.getId());
+  return dos;
+}
+
+const h_ = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const ligne_ = (l, v) => v ? `<tr><td style="padding:4px 10px 4px 0;color:#5d6584;width:42%;vertical-align:top">${h_(l)}</td><td style="padding:4px 0;font-weight:600">${h_(v)}</td></tr>` : "";
+const bloc_ = (t, lignes) => `<h3 style="color:#28346f;font-size:15px;margin:18px 0 6px;border-bottom:2px solid #f3b509;padding-bottom:3px">${h_(t)}</h3><table style="border-collapse:collapse;font-size:13px;width:100%">${lignes.join("")}</table>`;
+const adr_ = (a, cp, v) => [a, [cp, v].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+const horaires_ = f => Object.keys(f.horaires || {}).filter(j => f.horaires[j]).map(j => j + " : " + f.horaires[j]).join(" · ") || "non renseignés";
+const gpsLien_ = d => d.gps ? "https://www.google.com/maps/dir/?api=1&destination=" + d.gps.lat + "," + d.gps.lng : "";
+
+function ficheHtml_(d, email, tz) {
+  const f = d.f, date = Utilities.formatDate(new Date(d.validated || Date.now()), tz, "dd/MM/yyyy HH:mm");
+  return `<html><body style="font-family:Arial,sans-serif;color:#1d2338;font-size:13px">
+  <h1 style="color:#28346f;font-size:20px;margin:0">Fiche de création client LIDIS${d.test ? " (TEST)" : ""}</h1>
+  <p style="color:#5d6584;margin:4px 0 0">Saisie le ${h_(date)} par ${h_(email)} sur l'app Espace commercial</p>
+  ${bloc_("Client", [ligne_("Dénomination sociale", f.raison), ligne_("Enseigne", f.enseigne), ligne_("SIRET", f.siret), ligne_("SIREN", f.siren), ligne_("TVA intracommunautaire", f.tva),
+    ligne_("Activité", f.activite), ligne_("Adresse du magasin", adr_(f.adresse, f.cp, f.ville)), ligne_("Propriétaire / responsable", f.responsable),
+    ligne_("Téléphone fixe", f.telFixe), ligne_("Portable", f.telPort), ligne_("E-mail", f.email), ligne_("Adresse de facturation électronique", f.idFacture)])}
+  ${bloc_("Adresses et règlement", [ligne_("Livraison", f.livIdem ? "Adresse du magasin" : adr_(f.livAdresse, f.livCp, f.livVille)),
+    ligne_("Facturation", f.facIdem ? "Adresse du magasin" : adr_(f.facAdresse, f.facCp, f.facVille)), ligne_("Horaires d'ouverture", horaires_(f)),
+    ligne_("Mode de règlement", f.mode), ligne_("Conditions", (d.reglement || []).join(" ; ") + (f.reglOk ? " — acceptées par le client" : "")),
+    ligne_("Titulaire du compte", f.titulaire), ligne_("IBAN", f.iban), ligne_("BIC", f.bic)])}
+  ${bloc_("E-mails", [ligne_("Alertes produits (qualité)", f.mailQualite), ligne_("SMS de crise", f.smsCrise), ligne_("Responsable crise", f.nomCrise),
+    ligne_("Factures – exploitation", f.mailExploit), ligne_("Factures – comptabilité", f.mailCompta), ligne_("Catalogues et nouveautés", f.mailCata)])}
+  ${bloc_("Signature", [ligne_("Signataire", (f.sigNom || "") + (f.qualite ? ", " + f.qualite : "")), ligne_("Date", date), ligne_("CGV acceptées", f.cgvOk ? "oui" + (d.cgv ? " (" + d.cgv.name + ")" : "") : "non")])}
+  ${d.sig ? `<p style="margin-top:8px"><img src="${d.sig}" style="width:260px;border:1px solid #d9deee"></p>` : ""}
+  </body></html>`;
+}
+
+function attestationHtml_(d, email, tz) {
+  const f = d.f, date = Utilities.formatDate(new Date(d.validated || Date.now()), tz, "dd/MM/yyyy 'à' HH:mm");
+  return `<html><body style="font-family:Arial,sans-serif;color:#1d2338;font-size:13px">
+  <h1 style="color:#28346f;font-size:20px">Acceptation des conditions générales de vente${d.test ? " (TEST)" : ""}</h1>
+  <p>Je soussigné(e) <b>${h_(f.sigNom)}</b>, ${h_(f.qualite || "")} de <b>${h_(f.raison)}</b> (SIRET ${h_(f.siret)}), déclare avoir pris connaissance des conditions générales de vente de LIDIS et les accepter sans réserve, ainsi que les conditions de règlement suivantes : ${h_((d.reglement || []).join(" ; "))}.</p>
+  <p>Signé le ${h_(date)}, sur la tablette du représentant LIDIS ${h_(email)}${d.gps ? ` (position : ${d.gps.lat.toFixed(5)}, ${d.gps.lng.toFixed(5)})` : ""}.</p>
+  ${d.cgv ? `<p style="color:#5d6584;font-size:11px">Document CGV présenté : ${h_(d.cgv.name)} — empreinte SHA-256 : ${h_(d.cgv.sha256 || "")}</p>` : ""}
+  ${d.sig ? `<p><img src="${d.sig}" style="width:300px;border:1px solid #d9deee"></p>` : ""}
+  </body></html>`;
+}
+
+function livraisonHtml_(d) {
+  const f = d.f, ph = d.ph || {}, img = p => p && p.data && p.type !== "application/pdf" ? `<img src="${p.data}" style="width:300px;border-radius:8px;margin:0 8px 8px 0">` : "";
+  const adresse = f.livIdem === false ? adr_(f.livAdresse, f.livCp, f.livVille) : adr_(f.adresse, f.cp, f.ville);
+  return `<html><body style="font-family:Arial,sans-serif;color:#1d2338;font-size:14px">
+  <h1 style="color:#28346f;font-size:20px;margin:0">Fiche livraison${d.test ? " (TEST)" : ""} : ${h_(f.raison)}</h1>
+  <p style="font-size:16px;margin:6px 0 12px"><b>${h_(f.enseigne || "")}</b> ${h_(adresse)}</p>
+  ${d.gps ? `<p><a href="${gpsLien_(d)}" style="display:inline-block;background:#28346f;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Ouvrir l'itinéraire jusqu'à l'entrée de livraison</a></p>` : ""}
+  <div>${img(ph.devanture)}${img(ph.porte)}</div>
+  ${bloc_("Livraison", [ligne_("Créneaux", (f.creneaux || []).join(", ")), ligne_("Horaires d'ouverture", horaires_(f)), ligne_("Jours sans livraison", (f.sansLiv || []).join(", ") || "aucun"),
+    ligne_("Consignes", (f.consignes || []).join(", ")), ligne_("Commentaire", f.commentaire), ligne_("Réceptionne", [f.recepNom, f.recepTel].filter(Boolean).join(" – ")),
+    ligne_("Téléphone du magasin", f.telFixe || f.telPort)])}
+  </body></html>`;
+}
+
+function advMail_(d, email, url, test) {
+  const f = d.f;
+  return `<div style="font-family:Arial,sans-serif;color:#1d2338;font-size:14px">
+  ${test ? '<p style="background:#d62828;color:#fff;padding:6px 10px;font-weight:bold">TEST : dossier envoyé depuis la version de test de l\'app, à ne pas saisir.</p>' : ""}
+  <p>Nouveau client saisi par <b>${h_(email)}</b> : <b>${h_(f.raison)}</b>, ${h_(f.ville || "")}.</p>
+  <p><a href="${h_(url)}">Ouvrir le dossier dans le Drive</a> · Une fois saisi dans l'ERP, passez la ligne à « Saisi » dans l'onglet « Dossiers clients » du Sheet <a href="${h_(SpreadsheetApp.getActiveSpreadsheet().getUrl())}">Suivi appli LIDIS</a>.</p>
+  ${ficheHtml_(d, email, Session.getScriptTimeZone()).replace(/<\/?(html|body)[^>]*>/g, "")}
+  <p style="color:#5d6584">Pièces jointes : fiche de création, acceptation des CGV signée, CGV, Kbis, RIB${d.ph && d.ph.autre ? ", autre pièce" : ""}.</p></div>`;
 }

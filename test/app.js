@@ -181,7 +181,12 @@ async function sync() {
     const stockF = all.filter(f => f.admin && /stock/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
     if (stockF) { try { await loadStock(stockF); ls.set("stockState", ""); } catch (e) { reportError("Stock", e); ls.set("stockState", "Stock illisible (" + (e.message || "erreur") + ")."); flushTrack(); } }
     else ls.set("stockState", stock ? "" : "Stock : aucun fichier trouvé dans le dossier d'administration.");
+    // Prix fond de rayon (T6) : le fichier « …tarif…csv » le plus récent du dossier d'administration
+    const tarifF = all.filter(f => f.admin && /tarif/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
+    if (tarifF) { try { await loadTarif(tarifF); } catch (e) { reportError("Tarif", e); } }
     showStockBtn();
+    // CGV pour la création client (version de test), puis envoi des dossiers en attente
+    if (TEST) { try { await loadCgv(all); } catch (e) { reportError("CGV", e); } sendPending(); }
     // Ce qui a changé
     const old = new Map(index.map(f => [f.id, f])), stored = new Set(await keys("files"));
     const todo = docs.filter(f => !stored.has(f.id) || !old.has(f.id) || old.get(f.id).md5 !== f.md5);
@@ -862,9 +867,10 @@ function showStockModal(codes, n, one) {
       const { total, first } = stockOf(a);
       if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
       const d = first ? Math.round((first[0] - t0) / DAY) : null;
+      const p = tarif && tarif[a[0].replace(/^0+/, "")], t6 = p ? `<span class="t6">T6 : ${fmtEur(p)}</span>` : "";
       const right = first
-        ? `<b class="sq">${fmtQ(first[1])}</b><small>unités à cette DDM</small><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>`
-        : `<span class="ddm none">DDM non renseignée</span>`;
+        ? `<b class="sq">${fmtQ(first[1])}</b><small>unités à cette DDM</small><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>${t6}`
+        : `<span class="ddm none">DDM non renseignée</span>${t6}`;
       return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
     }).join("");
     $("mBody").innerHTML = `<div class="seg" id="pWh" role="group" aria-label="Entrepôt">${WH.map(([k, nm]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${nm}</button>`).join("")}</div>
@@ -1062,6 +1068,28 @@ function renderStock() {
     return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
   }).join("") + (hits.length > MAX ? `<p class="foot">${hits.length} articles trouvés, ${MAX} affichés : précisez la recherche.</p>` : "");
 }
+/* Prix fond de rayon T6 HT, par code article (colonnes « Code Article » et « T6 HT » de l'export des tarifs) */
+let tarif = null;
+function parseTarif(text) {
+  const lines = text.split(/\r?\n/), head = splitSemi(lines[0] || "").map(h => nrm(h).trim());
+  const cA = head.findIndex(h => /^code article$|^article$/.test(h)), cT = head.findIndex(h => /^t6/.test(h));
+  if (cA < 0 || cT < 0) throw new Error("colonnes « Code Article » et « T6 HT » introuvables");
+  const out = {};
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i]) continue;
+    const r = splitSemi(lines[i]), code = (r[cA] || "").trim().replace(/^0+/, ""), v = parseFloat(String(r[cT] || "").replace(/\s/g, "").replace(",", "."));
+    if (code && v > 0) out[code] = v;
+  }
+  return out;
+}
+async function loadTarif(f) {
+  const key = f.id + "|" + (f.md5Checksum || f.modifiedTime);
+  if (tarif && ls.get("tarifKey") === key) return;
+  const buf = await (await adminBlob(f)).arrayBuffer();
+  let text; try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) { text = new TextDecoder("windows-1252").decode(buf); }
+  tarif = parseTarif(text); await put("meta", "tarif", tarif); ls.set("tarifKey", key);
+}
+const fmtEur = v => v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 3 }) + " €";
 /* « DDM courtes à pousser » : articles en stock dont un lot arrive à DDM dans l'horizon choisi (15 ou 30 jours).
    Affiché quand la recherche est vide. Une ligne par DDM : seulement les unités de cette DDM, jamais le stock total. */
 const HZ = [15, 30];
@@ -1140,7 +1168,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.50";
+const APPV = "v1.51";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
@@ -1232,11 +1260,353 @@ if (TEST) {
   b.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#d62828;color:#fff;font:700 13px/1.2 Montserrat,sans-serif;text-align:center;padding:5px 8px;pointer-events:none;opacity:.92";
   document.body.appendChild(b); document.body.style.paddingBottom = "28px";
 }
+/* ---------- Création client (version de test) ----------
+   Le commercial remplit la fiche en 5 étapes, chez le client, même sans réseau. Tout est gardé dans la tablette
+   (IndexedDB, « meta/dossiers ») au fur et à mesure. À l'envoi, le script de suivi range le dossier dans un
+   dossier Drive privé, envoie le dossier complet à l'ADV et la fiche livraison à la logistique, puis la tablette
+   efface les pièces, photos et signature. Sans réseau, le dossier attend et part à la mise à jour suivante. */
+const CL = {
+  activites: ["Boulangerie", "Alimentation", "Tabac", "Station", "GMS", "Autres"],
+  jours: ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"],
+  creneaux: ["Comme les horaires d'ouverture", "Avant 7 h", "7 h – 10 h", "10 h – 12 h", "12 h – 14 h", "14 h – 17 h", "Après 17 h"],
+  consignes: ["Code / digicode", "Interphone", "Accès poids lourd difficile", "Stationnement difficile", "Livrer en réserve", "Chambre froide", "Reprise palettes"],
+  qualites: ["Gérant", "Responsable", "Directeur", "Associé"],
+  // Rappels affichés à l'étape 2 (non modifiables par le commercial)
+  reglement: ["Règlement par virement ou prélèvement", "LCR non acceptée", "28 jours nets date de facture",
+    "Acompte de 50 % par virement pour une première commande d'au moins 1 000 € TTC"],
+  steps: ["Client", "Adresses & règlement", "Livraison", "E-mails", "Pièces & signature"]
+};
+let dossiers = [], dCur = null, dStep = 0, cgvDoc = null;
+const dSave = async () => { if (dCur) dCur.updated = Date.now(); await put("meta", "dossiers", dossiers); };
+const dNew = () => ({ id: "D" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), created: Date.now(), updated: Date.now(), status: "brouillon",
+  f: { activite: "", livIdem: true, facIdem: true, horaires: {}, creneaux: [CL.creneaux[0]], sansLiv: [], consignes: [], qualite: "Gérant" }, ph: {}, sig: "", gps: null });
+const statusLabel = d => ({ brouillon: ["À terminer", "draft"], attente: ["En attente d'envoi", "wait"], envoi: ["Envoi en cours…", "wait"], envoye: ["Reçu par l'ADV", "ok"], erreur: ["Envoi à refaire", "err"] })[d.status] || ["", ""];
+
+// Petits outils de contrôle
+const digits = s => String(s || "").replace(/\D/g, "");
+function luhn(n) { let s = 0; for (let i = 0; i < n.length; i++) { let d = +n[n.length - 1 - i]; if (i % 2) { d *= 2; if (d > 9) d -= 9; } s += d; } return s % 10 === 0; }
+const siretOk = s => { const d = digits(s); return d.length === 14 && (luhn(d) || d.startsWith("356000000")); };
+const tvaFrom = siren => { const n = +siren; return "FR" + String((12 + 3 * (n % 97)) % 97).padStart(2, "0") + siren; };
+function ibanOk(s) {
+  const v = String(s || "").replace(/\s/g, "").toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(v) || (v.startsWith("FR") && v.length !== 27)) return false;
+  const r = (v.slice(4) + v.slice(0, 4)).replace(/[A-Z]/g, c => c.charCodeAt(0) - 55);
+  let m = 0; for (const ch of r) m = (m * 10 + +ch) % 97; return m === 1;
+}
+const fmtIban = s => String(s || "").replace(/\s/g, "").toUpperCase().replace(/(.{4})/g, "$1 ").trim();
+const mailOk = s => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || "").trim());
+const telOk = s => digits(s).length >= 10;
+
+// Photo prise avec la tablette : réduite (1600 px) et compressée en JPEG pour l'envoi
+function readPhoto(file, max = 1600) {
+  return new Promise((ok, ko) => {
+    if (file.type === "application/pdf") {
+      if (file.size > 8e6) return ko(new Error("PDF trop lourd (8 Mo maximum)."));
+      const r = new FileReader(); r.onload = () => ok({ name: file.name, type: file.type, data: r.result }); r.onerror = () => ko(r.error); r.readAsDataURL(file); return;
+    }
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)), cv = document.createElement("canvas");
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url); ok({ name: (file.name || "photo").replace(/\.\w+$/, "") + ".jpg", type: "image/jpeg", data: cv.toDataURL("image/jpeg", 0.8) });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error("Image illisible.")); };
+    img.src = url;
+  });
+}
+
+/* Écran d'accueil : « Mes dossiers clients » */
+function renderDossiers() {
+  const box = $("dossiers"); if (!box) return;
+  const list = dossiers.slice().sort((a, b) => b.updated - a.updated).slice(0, 12);
+  box.classList.toggle("hidden", !list.length);
+  box.innerHTML = list.length ? `<h3>Mes dossiers clients</h3>` + list.map(d => {
+    const [lab, cls] = statusLabel(d), nm = d.f.raison || d.f.enseigne || "Nouveau client";
+    return `<button class="dos" data-dos="${esc(d.id)}"><span><b>${esc(nm)}</b><small>${esc(d.f.ville || "")}${d.f.ville ? " · " : ""}${new Date(d.updated).toLocaleDateString("fr-FR")}</small></span><em class="st ${cls}">${esc(lab)}</em></button>`;
+  }).join("") : "";
+}
+$("dossiers").onclick = e => {
+  const b = e.target.closest("[data-dos]"); if (!b) return;
+  const d = dossiers.find(x => x.id === b.dataset.dos); if (!d) return;
+  if (d.status === "envoye") return alert2(`Dossier envoyé le ${new Date(d.sentAt).toLocaleString("fr-FR")}. Les pièces et la signature ont été effacées de la tablette.`);
+  if (d.status === "attente" || d.status === "erreur") return askSend(d);
+  openClient(d);
+};
+function askSend(d) {
+  $("mt").textContent = d.f.raison || "Dossier client";
+  $("mBody").innerHTML = `<p>${d.status === "erreur" ? `L'envoi n'a pas abouti${d.err ? " (" + esc(d.err) + ")" : ""}.` : "Ce dossier est complet et attend du réseau pour partir."}</p>
+    <div class="mrow"><button class="primary" id="dSendNow">Envoyer maintenant</button><button id="dEdit">Modifier</button></div><p class="shmsg" id="dMsg"></p>`;
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
+  $("ok").textContent = "Fermer"; $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  $("dSendNow").onclick = async () => { $("dMsg").textContent = "Envoi…"; const r = await sendDossier(d, true); $("dMsg").textContent = r ? "Dossier envoyé." : "Envoi impossible : " + (d.err || "pas de réseau") + "."; };
+  $("dEdit").onclick = () => { $("ok").onclick(); d.status = "brouillon"; dSave(); openClient(d); };
+}
+
+/* Formulaire en 5 étapes */
+function openClient(d) {
+  dCur = d || dNew(); if (!d) dossiers.push(dCur);
+  dStep = Math.min(dCur.step || 0, 4);
+  $("clientv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ c: 1 }, "");
+  drawStep(); track("client", null, d ? "reprise" : "nouveau");
+}
+function closeClient() { $("clientv").classList.add("hidden"); document.body.style.overflow = ""; if (dCur) { const empty = !dCur.f.siret && !dCur.f.raison && !Object.keys(dCur.ph).length; if (empty && dCur.status === "brouillon") dossiers = dossiers.filter(x => x !== dCur); } dCur = null; dSave(); renderDossiers(); }
+$("cClose").onclick = () => history.back();
+addEventListener("popstate", () => { if (!$("clientv").classList.contains("hidden")) closeClient(); });
+
+const F = () => dCur.f;
+const inp = (k, label, o = {}) => `<label class="fl${o.half ? " half" : ""}"><span>${label}${o.req ? " *" : ""}</span><input data-k="${k}" value="${esc(F()[k] || "")}" ${o.type ? `type="${o.type}"` : ""} ${o.im ? `inputmode="${o.im}"` : ""} ${o.ph ? `placeholder="${esc(o.ph)}"` : ""} autocomplete="off"></label>`;
+const chips = (k, opts, multi) => `<div class="cchips" data-ck="${k}" data-multi="${multi ? 1 : 0}">${opts.map(o => `<button type="button" data-v="${esc(o)}" aria-pressed="${multi ? (F()[k] || []).includes(o) : F()[k] === o}">${esc(o)}</button>`).join("")}</div>`;
+const tog = (k, label) => `<label class="tog"><input type="checkbox" data-k="${k}" ${F()[k] ? "checked" : ""}><span>${label}</span></label>`;
+const photo = (k, label, req, pdf) => {
+  const p = dCur.ph[k];
+  return `<div class="ph"><div class="phl"><b>${label}${req ? " *" : ""}</b>${p ? `<small>✓ ${p.type === "application/pdf" ? esc(p.name) : "photo enregistrée"}</small>` : "<small>Pas encore fournie</small>"}</div>
+    ${p && p.type !== "application/pdf" ? `<img src="${p.data}" alt="">` : ""}
+    <label class="phb"><input type="file" accept="image/*${pdf ? ",application/pdf" : ""}" ${pdf ? "" : 'capture="environment"'} data-ph="${k}" hidden>${p ? "Reprendre" : pdf ? "Photo ou fichier" : "Prendre en photo"}</label>
+    ${p ? `<button type="button" class="phx" data-phx="${k}" aria-label="Retirer">✕</button>` : ""}</div>`;
+};
+const adr = (p, label) => `<h4>${label}</h4>${inp(p + "Adresse", "Adresse", { req: 1 })}${inp(p + "Cp", "Code postal", { req: 1, im: "numeric", half: 1 })}${inp(p + "Ville", "Ville", { req: 1, half: 1 })}`;
+
+function stepHtml(n) {
+  const f = F();
+  if (n === 0) return `<h3>Le client</h3>
+    <div class="row">${inp("siret", "N° SIRET", { req: 1, im: "numeric", ph: "14 chiffres" })}<button type="button" id="cSiret" class="primary">Rechercher</button></div>
+    <p class="hint" id="cSiretMsg">Avec du réseau, la recherche remplit la dénomination, le SIREN, la TVA et l'adresse depuis l'annuaire officiel des entreprises.</p>
+    ${inp("raison", "Dénomination sociale", { req: 1 })}${inp("siren", "SIREN", { im: "numeric", half: 1 })}${inp("tva", "N° TVA intracommunautaire", { half: 1 })}
+    ${inp("adresse", "Adresse du magasin", { req: 1 })}${inp("cp", "Code postal", { req: 1, im: "numeric", half: 1 })}${inp("ville", "Ville", { req: 1, half: 1 })}
+    ${inp("responsable", "Nom du propriétaire ou responsable", { req: 1 })}
+    <h4>Activité *</h4>${chips("activite", CL.activites)}${inp("enseigne", "Enseigne" + (f.activite === "GMS" ? " (obligatoire pour une GMS)" : ""), { req: f.activite === "GMS" })}
+    ${inp("telFixe", "Téléphone fixe", { type: "tel", half: 1 })}${inp("telPort", "Portable", { type: "tel", half: 1 })}
+    ${inp("email", "E-mail principal", { req: 1, type: "email" })}
+    ${inp("idFacture", "Adresse de facturation électronique (si connue)", { ph: "Identifiant de réception des factures électroniques" })}`;
+  if (n === 1) return `<h3>Adresses et règlement</h3>
+    ${tog("livIdem", "Livraison à l'adresse du magasin")}${f.livIdem ? "" : adr("liv", "Adresse de livraison")}
+    ${tog("facIdem", "Facturation à l'adresse du magasin")}${f.facIdem ? "" : adr("fac", "Adresse de facturation")}
+    <h4>Horaires d'ouverture</h4><p class="hint">Par exemple « 7h-13h / 15h-19h ». Laissez vide si fermé.</p>
+    <div class="hgrid">${CL.jours.map(j => `<label class="fl"><span>${j}</span><input data-h="${j}" value="${esc((f.horaires || {})[j] || "")}" placeholder="Fermé"></label>`).join("")}</div>
+    <h4>Conditions de règlement</h4><ul class="rules">${CL.reglement.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
+    ${tog("reglOk", "Le client a pris connaissance de ces conditions *")}
+    <h4>Mode de règlement *</h4>${chips("mode", ["Virement", "Prélèvement"])}
+    <h4>RIB *</h4>${inp("titulaire", "Titulaire du compte", { req: 1 })}${inp("iban", "IBAN", { req: 1, ph: "FR76 …" })}<p class="hint" id="cIbanMsg">${f.iban ? (ibanOk(f.iban) ? "✓ IBAN valide" : "IBAN incorrect : vérifiez la saisie.") : ""}</p>${inp("bic", "BIC", { half: 1 })}
+    ${photo("rib", "Photo du RIB", true)}`;
+  if (n === 2) return `<h3>Livraison (pour le chauffeur)</h3>
+    <h4>Créneaux de livraison</h4>${chips("creneaux", CL.creneaux, true)}
+    <h4>Jours sans livraison possible</h4>${chips("sansLiv", CL.jours.slice(0, 6), true)}
+    ${photo("devanture", "Photo de la devanture", true)}${photo("porte", "Photo de la porte de livraison (si différente)")}
+    <h4>Position de l'entrée de livraison</h4>
+    <button type="button" id="cGps" class="wide">📍 Je suis à l'entrée de livraison</button><p class="hint" id="cGpsMsg">${dCur.gps ? `✓ Position enregistrée (précision ${Math.round(dCur.gps.acc)} m)` : "Touchez le bouton une fois devant la porte : le chauffeur aura l'itinéraire jusqu'à elle."}</p>
+    <h4>Consignes au chauffeur</h4>${chips("consignes", CL.consignes, true)}
+    <label class="fl"><span>Commentaire</span><textarea data-k="commentaire" rows="3" placeholder="Code, accès, où déposer…">${esc(f.commentaire || "")}</textarea></label>
+    ${inp("recepNom", "Qui réceptionne", { half: 1 })}${inp("recepTel", "Son téléphone", { type: "tel", half: 1 })}`;
+  if (n === 3) {
+    const same = k => `<button type="button" class="same" data-same="${k}">= e-mail principal</button>`;
+    return `<h3>E-mails</h3><p class="hint">E-mail principal : <b>${esc(f.email || "non renseigné")}</b></p>
+    <h4>1. Alertes produits et retraits (DGCCRF)</h4>
+    <div class="row">${inp("mailQualite", "E-mail qualité", { req: 1, type: "email" })}${same("mailQualite")}</div>
+    ${inp("smsCrise", "Portable pour SMS de crise", { req: 1, type: "tel", half: 1 })}${inp("nomCrise", "Nom du responsable", { req: 1, half: 1 })}
+    <h4>2. Factures par e-mail</h4>
+    <div class="row">${inp("mailExploit", "E-mail d'exploitation", { req: 1, type: "email" })}${same("mailExploit")}</div>
+    <div class="row">${inp("mailCompta", "E-mail de comptabilité", { type: "email" })}${same("mailCompta")}</div>
+    <h4>3. Catalogues et nouveautés</h4>
+    <div class="row">${inp("mailCata", "E-mail pour les catalogues", { type: "email" })}${same("mailCata")}</div>`;
+  }
+  return `<h3>Pièces et signature</h3>
+    ${photo("kbis", "Kbis de moins de 3 mois", true, true)}${photo("autre", "Autre pièce (facultatif)", false, true)}
+    <p class="hint">✓ Le RIB a déjà été fourni à l'étape 2.</p>
+    <h4>Conditions générales de vente</h4><div class="cgv" id="cCgv"><p class="hint">Chargement des CGV…</p></div>
+    ${tog("cgvOk", "Le client a lu et accepte les conditions générales de vente *")}
+    ${inp("sigNom", "Nom du signataire", { req: 1 })}<h4>Qualité *</h4>${chips("qualite", CL.qualites)}
+    <h4>Signature du client *</h4><div class="sigw"><canvas id="cSig"></canvas><button type="button" id="cSigX">Effacer</button></div>
+    <p class="hint">Une seule signature vaut pour la fiche de création et les CGV.</p>`;
+}
+function missing(n) {
+  const f = F(), m = [], need = (c, t) => { if (!c) m.push(t); };
+  if (n === 0) {
+    need(siretOk(f.siret), "SIRET valide (14 chiffres)"); need(f.raison, "dénomination sociale"); need(f.adresse && f.cp && f.ville, "adresse complète");
+    need(f.responsable, "responsable"); need(f.activite, "activité"); need(f.activite !== "GMS" || f.enseigne, "enseigne"); need(mailOk(f.email), "e-mail principal valide");
+    need(telOk(f.telFixe) || telOk(f.telPort), "un téléphone");
+  } else if (n === 1) {
+    if (!f.livIdem) need(f.livAdresse && f.livCp && f.livVille, "adresse de livraison");
+    if (!f.facIdem) need(f.facAdresse && f.facCp && f.facVille, "adresse de facturation");
+    need(f.reglOk, "conditions de règlement acceptées"); need(f.mode, "mode de règlement"); need(f.titulaire, "titulaire du compte");
+    need(ibanOk(f.iban), "IBAN valide"); need(dCur.ph.rib, "photo du RIB");
+  } else if (n === 2) {
+    need((f.creneaux || []).length, "créneau de livraison"); need(dCur.ph.devanture, "photo de la devanture");
+  } else if (n === 3) {
+    need(mailOk(f.mailQualite), "e-mail qualité"); need(telOk(f.smsCrise), "portable SMS de crise"); need(f.nomCrise, "nom du responsable crise");
+    need(mailOk(f.mailExploit), "e-mail d'exploitation");
+    for (const k of ["mailCompta", "mailCata"]) if (f[k] && !mailOk(f[k])) m.push("e-mail " + (k === "mailCompta" ? "de comptabilité" : "catalogues") + " valide");
+  } else {
+    need(dCur.ph.kbis, "Kbis"); need(f.cgvOk, "acceptation des CGV"); need(f.sigNom, "nom du signataire"); need(f.qualite, "qualité du signataire"); need(dCur.sig, "signature");
+  }
+  return m;
+}
+function drawStep() {
+  $("cSteps").innerHTML = CL.steps.map((s, i) => `<button type="button" data-step="${i}" class="${i === dStep ? "on" : i < dStep ? "done" : ""}"><b>${i + 1}</b><span>${s}</span></button>`).join("");
+  $("cBody").innerHTML = stepHtml(dStep);
+  $("cPrev").classList.toggle("hidden", dStep === 0);
+  $("cNext").textContent = dStep === 4 ? "Valider et envoyer" : "Suivant ›";
+  $("cErr").textContent = ""; $("cBody").scrollTop = 0; $("clientv").querySelector(".cbody").scrollTop = 0;
+  if (dStep === 4) { showCgv(); initSig(); }
+}
+// Saisie : enregistrée à chaque frappe
+$("cBody").addEventListener("input", e => {
+  const t = e.target, f = F();
+  if (t.dataset.k) {
+    if (t.type === "checkbox") return;
+    f[t.dataset.k] = t.value;
+    if (t.dataset.k === "iban") $("cIbanMsg").textContent = t.value ? (ibanOk(t.value) ? "✓ IBAN valide" : "IBAN incomplet ou incorrect") : "";
+  } else if (t.dataset.h) { f.horaires = f.horaires || {}; f.horaires[t.dataset.h] = t.value; }
+  clearTimeout(dCur._t); dCur._t = setTimeout(dSave, 400);
+});
+$("cBody").addEventListener("change", async e => {
+  const t = e.target, f = F();
+  if (t.type === "checkbox" && t.dataset.k) { f[t.dataset.k] = t.checked; await dSave(); if (t.dataset.k === "livIdem" || t.dataset.k === "facIdem") drawStep(); return; }
+  if (t.dataset.k === "iban" && ibanOk(t.value)) { f.iban = fmtIban(t.value); t.value = f.iban; dSave(); }
+  if (t.dataset.k === "siret") { f.siret = digits(t.value); t.value = f.siret; dSave(); }
+  if (t.dataset.ph && t.files && t.files[0]) {
+    try { dCur.ph[t.dataset.ph] = await readPhoto(t.files[0]); await dSave(); drawStep(); }
+    catch (err) { $("cErr").textContent = err.message || "Photo impossible."; }
+  }
+});
+$("cBody").addEventListener("click", async e => {
+  const f = F(), c = e.target.closest("[data-v]");
+  if (c) {
+    const box = c.parentElement, k = box.dataset.ck, v = c.dataset.v;
+    if (box.dataset.multi === "1") { const a = new Set(f[k] || []); a.has(v) ? a.delete(v) : a.add(v); f[k] = [...a]; }
+    else f[k] = f[k] === v && k !== "qualite" ? "" : v;
+    await dSave(); const y = $("clientv").querySelector(".cbody").scrollTop; if (k === "activite") { drawStep(); $("clientv").querySelector(".cbody").scrollTop = y; }
+    else for (const b of box.children) b.setAttribute("aria-pressed", box.dataset.multi === "1" ? (f[k] || []).includes(b.dataset.v) : f[k] === b.dataset.v);
+    return;
+  }
+  const x = e.target.closest("[data-phx]"); if (x) { delete dCur.ph[x.dataset.phx]; await dSave(); drawStep(); return; }
+  const s = e.target.closest("[data-same]"); if (s) { f[s.dataset.same] = f.email || ""; await dSave(); const i = $("cBody").querySelector(`[data-k="${s.dataset.same}"]`); if (i) i.value = f.email || ""; return; }
+  if (e.target.id === "cSiret") return siretLookup();
+  if (e.target.id === "cGps") return gpsHere();
+  if (e.target.id === "cSigX") { dCur.sig = ""; dSave(); initSig(); }
+});
+$("cSteps").onclick = e => { const b = e.target.closest("[data-step]"); if (!b) return; const n = +b.dataset.step; if (n > dStep) return $("cNext").onclick(); dStep = dCur.step = n; drawStep(); };
+$("cPrev").onclick = () => { if (dStep > 0) { dStep = dCur.step = dStep - 1; dSave(); drawStep(); } };
+$("cNext").onclick = async () => {
+  const m = missing(dStep);
+  if (m.length) { $("cErr").textContent = "À compléter : " + m.join(", ") + "."; return; }
+  if (dStep < 4) { dStep = dCur.step = dStep + 1; await dSave(); drawStep(); return; }
+  for (let i = 0; i < 4; i++) if (missing(i).length) { dStep = dCur.step = i; drawStep(); $("cErr").textContent = "À compléter : " + missing(i).join(", ") + "."; return; }
+  const d = dCur; d.status = "attente"; d.validated = Date.now(); await dSave();
+  $("cNext").disabled = true; $("cErr").textContent = "Envoi du dossier…";
+  const sent = await sendDossier(d, true);
+  $("cNext").disabled = false;
+  $("cBody").innerHTML = sent
+    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti à l'ADV.</li><li>La fiche livraison est partie au service logistique.</li><li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>`
+    : `<div class="done"><h3>Dossier enregistré, en attente d'envoi</h3><p>${esc(d.err ? "L'envoi n'a pas abouti (" + d.err + ")." : "Pas de réseau pour l'instant.")}</p><p class="hint">Il partira tout seul à la prochaine mise à jour avec du réseau. Vous le retrouvez dans « Mes dossiers clients ».</p></div>`;
+  $("cErr").textContent = ""; $("cPrev").classList.add("hidden"); $("cNext").textContent = "Terminer"; $("cNext").onclick = () => { $("cNext").onclick = nextHandler; history.back(); };
+};
+const nextHandler = $("cNext").onclick;
+
+// SIRET : annuaire officiel des entreprises (API publique, sans clé)
+async function siretLookup() {
+  const f = F(), s = digits(($("cBody").querySelector('[data-k="siret"]') || {}).value || f.siret), msg = $("cSiretMsg");
+  f.siret = s;
+  if (!siretOk(s)) { msg.textContent = "Le SIRET doit faire 14 chiffres (numéro invalide)."; return; }
+  if (!navigator.onLine) { msg.textContent = "Pas de réseau : saisissez les informations à la main."; return; }
+  msg.textContent = "Recherche…";
+  try {
+    const r = await fetch("https://recherche-entreprises.api.gouv.fr/search?q=" + s + "&page=1&per_page=1");
+    const j = await r.json(), e = j && j.results && j.results[0];
+    if (!e) { msg.textContent = "Aucune entreprise trouvée pour ce SIRET : vérifiez-le ou saisissez à la main."; return; }
+    const et = (e.matching_etablissements || []).find(x => x.siret === s) || (e.siege && e.siege.siret === s ? e.siege : null) || e.siege || {};
+    const rue = [et.numero_voie, et.indice_repetition, et.type_voie, et.libelle_voie].filter(Boolean).join(" ") || (et.adresse || "").replace(/\s*\d{5}.*$/, "");
+    Object.assign(f, { raison: e.nom_raison_sociale || e.nom_complet || f.raison, siren: e.siren, tva: tvaFrom(e.siren),
+      adresse: rue || f.adresse, cp: et.code_postal || f.cp, ville: et.libelle_commune || f.ville, enseigne: f.enseigne || (et.liste_enseignes || [])[0] || "" });
+    const dir = (e.dirigeants || []).find(x => x.nom); if (dir && !f.responsable) f.responsable = [dir.prenoms, dir.nom].filter(Boolean).join(" ");
+    if (et.etat_administratif === "F") f._ferme = true;
+    await dSave(); drawStep();
+    $("cSiretMsg").textContent = et.etat_administratif === "F" ? "Attention : cet établissement est indiqué comme fermé dans l'annuaire." : "✓ Informations remplies depuis l'annuaire : vérifiez-les.";
+  } catch (err) { msg.textContent = "Recherche impossible (" + (err.message || "réseau") + ") : saisissez à la main."; }
+}
+function gpsHere() {
+  const msg = $("cGpsMsg");
+  if (!navigator.geolocation) { msg.textContent = "Position indisponible sur cet appareil."; return; }
+  msg.textContent = "Recherche de la position…";
+  navigator.geolocation.getCurrentPosition(async p => {
+    dCur.gps = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() }; await dSave();
+    msg.textContent = `✓ Position enregistrée (précision ${Math.round(p.coords.accuracy)} m)`;
+  }, err => { msg.textContent = err.code === 1 ? "Position refusée : autorisez la localisation pour l'app dans les réglages." : "Position introuvable : réessayez à l'extérieur."; },
+  { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+}
+// CGV : PDF « CGV… » du dossier d'administration, gardé dans la tablette pour être lu sans réseau
+async function showCgv() {
+  const box = $("cCgv"), c = await get("meta", "cgv");
+  if (!c || !c.blob) { box.innerHTML = '<p class="hint warn">Les CGV ne sont pas encore dans la tablette : faites une mise à jour en Wi-Fi.</p>'; return; }
+  try {
+    const doc = await pdfFrom(c.blob, "bg"); box.innerHTML = "";
+    const w = Math.min(box.clientWidth || 700, 900);
+    for (let i = 1; i <= doc.numPages; i++) {
+      const pg = await doc.getPage(i), v0 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: w * (devicePixelRatio || 1) / v0.width });
+      const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height; cv.style.width = "100%";
+      await pg.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise; box.appendChild(cv);
+    }
+    doc.destroy();
+  } catch (e) { box.innerHTML = '<p class="hint warn">CGV illisibles sur cet appareil.</p>'; reportError("CGV", e); }
+}
+// Signature au doigt
+function initSig() {
+  const cv = $("cSig"); if (!cv) return;
+  const r = cv.getBoundingClientRect(), k = devicePixelRatio || 1;
+  cv.width = Math.round(r.width * k); cv.height = Math.round(r.height * k);
+  const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height);
+  cx.lineWidth = 2.5 * k; cx.lineCap = cx.lineJoin = "round"; cx.strokeStyle = "#14204f";
+  if (dCur.sig) { const im = new Image(); im.onload = () => cx.drawImage(im, 0, 0, cv.width, cv.height); im.src = dCur.sig; }
+  let last = null;
+  const pt = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
+  cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); last = pt(e); e.preventDefault(); };
+  cv.onpointermove = e => { if (!last) return; const p = pt(e); cx.beginPath(); cx.moveTo(...last); cx.lineTo(...p); cx.stroke(); last = p; e.preventDefault(); };
+  cv.onpointerup = cv.onpointercancel = () => { if (!last) return; last = null; dCur.sig = cv.toDataURL("image/png"); dSave(); };
+}
+
+/* Envoi au script de suivi. Renvoie true si le dossier est parti. */
+async function sendDossier(d, interactive) {
+  if (d.status === "envoye" || d._sending) return d.status === "envoye";
+  if (!navigator.onLine) { d.status = "attente"; await dSave(); renderDossiers(); return false; }
+  d._sending = true;
+  try {
+    const tok = interactive ? await getToken() : (token && tokenExp > Date.now() + 60000 ? token : null);
+    if (!tok) { d.status = "attente"; return false; }
+    const c = await get("meta", "cgv");
+    const payload = { id: d.id, test: TEST, commercial: ls.get("email") || "", created: d.created, validated: d.validated || Date.now(),
+      f: Object.fromEntries(Object.entries(d.f).filter(([k]) => !k.startsWith("_"))), ph: d.ph, sig: d.sig, gps: d.gps,
+      cgv: c ? { id: c.id, name: c.name, sha256: c.sha256 } : null, reglement: CL.reglement, appv: APPV };
+    const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token: tok, action: "dossier", dossier: payload }) });
+    const j = await r.json();
+    if (!j || !j.ok) throw new Error(j && j.error === "auth" ? "session expirée" : (j && j.error) || "réponse invalide");
+    if (!j.folder) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
+    // Envoyé : on ne garde que le résumé, jamais les pièces, photos ni signature
+    Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", folder: j.folder || "" });
+    d.f = { raison: d.f.raison, ville: d.f.ville, siret: d.f.siret };
+    track("client", null, "envoyé");
+    return true;
+  } catch (e) {
+    d.status = "erreur"; d.err = /action inconnue|dossier/i.test(e.message || "") ? "script de suivi à mettre à jour" : e.message || "erreur"; reportError("Dossier client", e);
+    return false;
+  } finally { d._sending = false; await dSave(); renderDossiers(); }
+}
+async function sendPending() { for (const d of dossiers) if (d.status === "attente" || d.status === "erreur") await sendDossier(d, false); }
+async function loadCgv(all) {
+  const f = all.filter(x => x.admin && /^cgv/i.test(x.name) && (x.mimeType === "application/pdf" || /\.pdf$/i.test(x.name))).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
+  if (!f) return;
+  const key = f.id + "|" + (f.md5Checksum || f.modifiedTime), old = await get("meta", "cgv");
+  if (old && old.key === key) return;
+  const blob = await adminBlob(f), h = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  await put("meta", "cgv", { key, id: f.id, name: f.name, blob, sha256: [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("") });
+}
+$("clientBtn").onclick = () => openClient(null);
+addEventListener("online", () => sendPending());
+
 (async () => {
   if ("serviceWorker" in navigator) {
     // Nouvelle version publiée : l'app se recharge seule (hors lecture d'un document), et vérifie à chaque retour au premier plan
     const hadCtl = !!navigator.serviceWorker.controller; let reloaded = false;
-    const reloadSoon = () => { if (reloaded || !hadCtl) return; if (!$("viewer").classList.contains("hidden") || !$("stockv").classList.contains("hidden")) return setTimeout(reloadSoon, 5000); reloaded = true; location.reload(); };
+    const reloadSoon = () => { if (reloaded || !hadCtl) return; if (!$("viewer").classList.contains("hidden") || !$("stockv").classList.contains("hidden") || !$("clientv").classList.contains("hidden")) return setTimeout(reloadSoon, 5000); reloaded = true; location.reload(); };
     navigator.serviceWorker.addEventListener("controllerchange", reloadSoon);
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
       reg.update().catch(() => {});
@@ -1247,6 +1617,8 @@ if (TEST) {
   try { await openDb(); } catch (e) { showHello(); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
   index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
   stock = (await get("meta", "stock")) || null; showStockBtn();
+  dossiers = (await get("meta", "dossiers")) || []; renderDossiers();
+  tarif = (await get("meta", "tarif")) || null;
   have = new Set(await keys("files")); await loadThumbs();
   $("state").textContent = stateText();
   if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "App non configurée : l'ID client Google manque."; return; }
