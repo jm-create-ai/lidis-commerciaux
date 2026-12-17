@@ -13,7 +13,7 @@ const GROUPE = "commerciaux@lidis.fr";
 // Invités hors lidis.fr autorisés à utiliser l'app (même liste que « invites » dans config.js). Leurs actions ne sont pas enregistrées : hors statistiques et récap.
 const INVITES = ["o.berbinau@gmail.com"];
 // Comptes exclus des statistiques et du récap (leurs actions restent dans le Journal, mais ne sont pas comptées).
-const HORS_STATS = ["jmherve@lidis.fr", "achats@lidis.fr", "tberbinau@lidis.fr"];
+const HORS_STATS = ["jmherve@lidis.fr", "tberbinau@lidis.fr", "achat@lidis.fr", "achatbordeaux@lidis.fr"];
 const horsStats_ = e => { const x = String(e || "").toLowerCase(); return HORS_STATS.concat(INVITES).some(h => h.toLowerCase() === x); };
 // Drive partagé « Catalogue en cours » : sert à lister les documents disponibles (tops, flops, nouveautés).
 const DRIVE_CATALOGUES = "0AEfFJMap70CUUk9PVA";
