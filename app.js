@@ -574,10 +574,12 @@ function zoomTo(z, x, y) {
     // Double tape : zoom avant / retour
     if (!moved && e.changedTouches.length === 1 && vDoc) {
       const t = e.changedTouches[0], r = box.getBoundingClientRect(), x = t.clientX - r.left, y = t.clientY - r.top, now = Date.now();
-      if (now - lastTap < 320 && tapXY && Math.hypot(x - tapXY[0], y - tapXY[1]) < 40) { zoomTo(vZoom > 1.2 ? 1 : 2.5, x, y); lastTap = 0; }
-      else { lastTap = now; tapXY = [x, y]; }
+      if (now - lastTap < 320 && tapXY && Math.hypot(x - tapXY[0], y - tapXY[1]) < 40) { clearTimeout(box._tap); zoomTo(vZoom > 1.2 ? 1 : 2.5, x, y); lastTap = 0; }
+      else { lastTap = now; tapXY = [x, y]; box._touch = now; if (vStockOk()) { const cx = t.clientX, cy = t.clientY; clearTimeout(box._tap); box._tap = setTimeout(() => productTap(cx, cy), 330); } }
     }
   });
+  // Souris (ordinateur) : un clic sur un produit de la Mise en avant affiche son stock
+  box.addEventListener("click", e => { if (Date.now() - (box._touch || 0) > 800 && vStockOk()) productTap(e.clientX, e.clientY); });
   // Pincement du pavé tactile sur ordinateur (Ctrl + molette)
   let wz = null;
   box.addEventListener("wheel", e => {
@@ -798,19 +800,53 @@ function shareMenu() {
     catch (e) { msg("Téléchargement impossible."); }
   };
 }
-/* Stock depuis la Mise en avant : bouton « Stock » qui liste les produits de la page affichée.
+/* Stock depuis la Mise en avant : toucher un produit affiche son stock ; le bouton « Stock » liste toute la page.
    Les codes article sont lus dans le texte de la page (« … C/24 - 509072 DDM … »), puis retrouvés dans le stock (0509072). */
+const vStockOk = () => !!(stock && vFile && vFile.cat === "destockage" && !vFile.mime.startsWith("image/") && vDoc);
 const showVStock = () => $("vStock").classList.toggle("hidden", !(stock && vFile && vFile.cat === "destockage" && !vFile.mime.startsWith("image/")));
-function pageCodes(text) {
-  const all = new Set(); for (const k in stock.w) for (const a of stock.w[k]) all.add(a[0].replace(/^0+/, ""));
-  const out = [];
-  for (const m of text.matchAll(/(?:^|\s)-\s*0*(\d{3,7})(?!\d)/g)) if (all.has(m[1]) && !out.includes(m[1])) out.push(m[1]);
-  return out;
+let stockCodes = null;
+const knownCodes = () => { if (!stockCodes || stockCodes.at !== stock.at) { stockCodes = new Set(); stockCodes.at = stock.at; for (const k in stock.w) for (const a of stock.w[k]) stockCodes.add(a[0].replace(/^0+/, "")); } return stockCodes; };
+// Codes de la page n, avec leur position (fraction de la largeur / hauteur de la page), en cache pour le document ouvert
+const codeCache = new Map();
+async function pageCodePos(n) {
+  const key = vFile.id + "|" + n; if (codeCache.has(key)) return codeCache.get(key);
+  const pg = await vDoc.getPage(n), v = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent(), known = knownCodes(), out = [];
+  const items = tc.items.filter(i => i.str && i.str.trim());
+  // Un code peut être un morceau de texte à part, juste à droite d'un « - » sur la même ligne (l'ordre du texte n'est pas fiable)
+  const dash = items.filter(i => /-\s*$/.test(i.str));
+  const afterDash = it => dash.some(d => Math.abs(d.transform[5] - it.transform[5]) < 3 && Math.abs(d.transform[4] + (d.width || 0) - it.transform[4]) < 15);
+  items.forEach(it => {
+    let m = it.str.match(/(?:^|\s)-\s*0*(\d{3,7})(?!\d)/);
+    if (!m && afterDash(it)) m = it.str.match(/^\s*0*(\d{3,7})(?!\d)/);
+    if (!m || !known.has(m[1]) || out.some(o => o.c === m[1])) return;
+    const [x, y] = v.convertToViewportPoint(it.transform[4], it.transform[5]);
+    const w = (it.width || 0) / v.width;
+    out.push({ c: m[1], x: x / v.width + w / 2, y: y / v.height });
+  });
+  if (codeCache.size > 40) codeCache.clear();
+  codeCache.set(key, out); return out;
+}
+async function productTap(cx, cy) {
+  if (!vStockOk() || !$("ov").classList.contains("hidden")) return;
+  const el = document.elementFromPoint(cx, cy), pgEl = el && el.closest && el.closest(".pg"); if (!pgEl) return;
+  const r = pgEl.getBoundingClientRect(), fx = (cx - r.left) / r.width, fy = (cy - r.top) / r.height, n = +pgEl.dataset.p;
+  try {
+    const codes = await pageCodePos(n); if (!codes.length) return;
+    // Le code est imprimé sous ou à côté de la photo : on prend le plus proche, en comptant moins l'écart vertical
+    let best = null, bd = Infinity;
+    for (const o of codes) { const d = Math.hypot((o.x - fx) * 1.4, (o.y - fy) * 0.8); if (d < bd) { bd = d; best = o; } }
+    if (!best || bd > 0.3) return;
+    showStockModal([best.c], n, true);
+    track("stock", vFile, "p. " + n + " · " + best.c);
+  } catch (e) { reportError("Stock produit", e); }
 }
 async function pageStock() {
-  if (!vDoc || !stock) return;
-  const n = vCur, pg = await vDoc.getPage(n), tc = await pg.getTextContent();
-  const codes = pageCodes(tc.items.map(i => i.str).join(" "));
+  if (!vStockOk()) return;
+  const n = vCur, codes = (await pageCodePos(n)).map(o => o.c);
+  showStockModal(codes, n, false);
+  track("stock", vFile, "p. " + n);
+}
+function showStockModal(codes, n, one) {
   const draw = () => {
     const wh = ls.get("wh"), list = wh ? stock.w[wh] || [] : [], t0 = today0();
     const byCode = new Map(list.map(a => [a[0].replace(/^0+/, ""), a]));
@@ -824,14 +860,15 @@ async function pageStock() {
     }).join("");
     $("mBody").innerHTML = `<div class="seg" id="pWh" role="group" aria-label="Entrepôt">${WH.map(([k, nm]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${nm}</button>`).join("")}</div>
       <p class="sinfo">${wh ? stockInfo() : ""}</p>
-      <div class="pst">${codes.length ? rows : '<p class="foot" style="margin:8px 0">Aucun code article trouvé sur cette page.</p>'}</div>`;
+      <div class="pst">${codes.length ? rows : '<p class="foot" style="margin:8px 0">Aucun code article trouvé sur cette page.</p>'}</div>
+      ${one ? '<button id="pAll" style="width:100%;margin-top:4px">Voir tous les produits de la page</button>' : ""}`;
     $("pWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); draw(); };
+    if (one) $("pAll").onclick = async () => { codes = (await pageCodePos(n)).map(o => o.c); one = false; $("mt").textContent = `Stock · page ${n}`; draw(); };
   };
-  $("mt").textContent = `Stock · page ${n}`; draw();
+  $("mt").textContent = one ? "Stock du produit" : `Stock · page ${n}`; draw();
   $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
   $("ok").textContent = "Fermer";
   $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
-  track("stock", vFile, "p. " + n);
 }
 $("vStock").onclick = () => pageStock().catch(e => reportError("Stock page", e));
 $("vShare").onclick = () => { if (vDoc && vFile) shareMenu(); };
@@ -1094,7 +1131,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v44";
+const APPV = "v45";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
