@@ -1,6 +1,6 @@
 // Service worker : garde l'appli disponible sans réseau.
 // Les documents eux-mêmes sont stockés par l'appli dans IndexedDB.
-const VERSION = "lidis-v45";
+const VERSION = "lidis-v46";
 const SHELL = ["./", "index.html", "app.js", "config.js", "manifest.webmanifest",
   "icon-180.png", "icon-192.png", "icon-512.png", "logo-white.svg", "logo.svg", "hello-book.jpg", "hello-catalogue.jpg", "hello-avant.jpg", "fonts/montserrat-latin-500-normal.woff2", "fonts/montserrat-latin-700-normal.woff2", "fonts/montserrat-latin-800-normal.woff2", "vendor/pdf.min.js", "vendor/pdf.worker.min.js"];
 
@@ -16,7 +16,7 @@ self.addEventListener("fetch", e => {
   if (e.request.method !== "GET" || u.origin !== location.origin) return; // Google : jamais en cache
   // Réseau d'abord pour avoir la dernière version, cache si hors connexion.
   // Réseau faible chez un client : au-delà de 3 s, on sert la copie locale.
-  const net = fetch(e.request).then(r => {
+  const net = fetch(e.request, { cache: "no-cache" }).then(r => {
     if (r.ok) { const copy = r.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); }
     return r;
   });
