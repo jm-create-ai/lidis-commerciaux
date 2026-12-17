@@ -185,6 +185,9 @@ async function sync() {
     const stockF = all.filter(f => f.admin && /stock/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
     if (stockF) { try { await loadStock(stockF); ls.set("stockState", ""); } catch (e) { reportError("Stock", e); ls.set("stockState", "Stock illisible (" + (e.message || "erreur") + ")."); flushTrack(); } }
     else ls.set("stockState", stock ? "" : "Stock : aucun fichier trouvé dans le dossier d'administration.");
+    // Prix fond de rayon (T6) : le fichier « …tarif…csv » le plus récent du dossier d'administration
+    const tarifF = all.filter(f => f.admin && /tarif/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
+    if (tarifF) { try { await loadTarif(tarifF); } catch (e) { reportError("Tarif", e); } }
     showStockBtn();
     // Ce qui a changé
     const old = new Map(index.map(f => [f.id, f])), stored = new Set(await keys("files"));
@@ -866,9 +869,10 @@ function showStockModal(codes, n, one) {
       const { total, first } = stockOf(a);
       if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
       const d = first ? Math.round((first[0] - t0) / DAY) : null;
+      const p = tarif && tarif[a[0].replace(/^0+/, "")], t6 = p ? `<span class="t6">T6 : ${fmtEur(p)}</span>` : "";
       const right = first
-        ? `<b class="sq">${fmtQ(first[1])}</b><small>unités à cette DDM</small><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>`
-        : `<span class="ddm none">DDM non renseignée</span>`;
+        ? `<b class="sq">${fmtQ(first[1])}</b><small>unités à cette DDM</small><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>${t6}`
+        : `<span class="ddm none">DDM non renseignée</span>${t6}`;
       return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
     }).join("");
     $("mBody").innerHTML = `<div class="seg" id="pWh" role="group" aria-label="Entrepôt">${WH.map(([k, nm]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${nm}</button>`).join("")}</div>
@@ -1068,6 +1072,28 @@ function renderStock() {
     return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
   }).join("") + (hits.length > MAX ? `<p class="foot">${hits.length} articles trouvés, ${MAX} affichés : précisez la recherche.</p>` : "");
 }
+/* Prix fond de rayon T6 HT, par code article (colonnes « Code Article » et « T6 HT » de l'export des tarifs) */
+let tarif = null;
+function parseTarif(text) {
+  const lines = text.split(/\r?\n/), head = splitSemi(lines[0] || "").map(h => nrm(h).trim());
+  const cA = head.findIndex(h => /^code article$|^article$/.test(h)), cT = head.findIndex(h => /^t6/.test(h));
+  if (cA < 0 || cT < 0) throw new Error("colonnes « Code Article » et « T6 HT » introuvables");
+  const out = {};
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i]) continue;
+    const r = splitSemi(lines[i]), code = (r[cA] || "").trim().replace(/^0+/, ""), v = parseFloat(String(r[cT] || "").replace(/\s/g, "").replace(",", "."));
+    if (code && v > 0) out[code] = v;
+  }
+  return out;
+}
+async function loadTarif(f) {
+  const key = f.id + "|" + (f.md5Checksum || f.modifiedTime);
+  if (tarif && ls.get("tarifKey") === key) return;
+  const buf = await (await adminBlob(f)).arrayBuffer();
+  let text; try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) { text = new TextDecoder("windows-1252").decode(buf); }
+  tarif = parseTarif(text); await put("meta", "tarif", tarif); ls.set("tarifKey", key);
+}
+const fmtEur = v => v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 3 }) + " €";
 /* « DDM courtes à pousser » : articles en stock dont un lot arrive à DDM dans l'horizon choisi (15 ou 30 jours).
    Affiché quand la recherche est vide. Une ligne par DDM : seulement les unités de cette DDM, jamais le stock total. */
 const HZ = [15, 30];
@@ -1146,7 +1172,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.53";
+const APPV = "v1.54";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
@@ -1253,6 +1279,7 @@ if (TEST) {
   try { await openDb(); } catch (e) { showHello(); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
   index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
   stock = (await get("meta", "stock")) || null; showStockBtn();
+  tarif = (await get("meta", "tarif")) || null;
   have = new Set(await keys("files")); await loadThumbs();
   $("state").textContent = stateText();
   if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "App non configurée : l'ID client Google manque."; return; }
