@@ -12,6 +12,9 @@ const DESTINATAIRES = "jmherve@lidis.fr,tberbinau@lidis.fr,jpeyrefiche@lidis.fr"
 const GROUPE = "commerciaux@lidis.fr";
 // Invités hors lidis.fr autorisés à utiliser l'app (même liste que « invites » dans config.js). Leurs actions ne sont pas enregistrées : hors statistiques et récap.
 const INVITES = ["o.berbinau@gmail.com"];
+// Comptes exclus des statistiques et du récap (leurs actions restent dans le Journal, mais ne sont pas comptées).
+const HORS_STATS = ["jmherve@lidis.fr", "achats@lidis.fr", "tberbinau@lidis.fr"];
+const horsStats_ = e => { const x = String(e || "").toLowerCase(); return HORS_STATS.concat(INVITES).some(h => h.toLowerCase() === x); };
 // Drive partagé « Catalogue en cours » : sert à lister les documents disponibles (tops, flops, nouveautés).
 const DRIVE_CATALOGUES = "0AEfFJMap70CUUk9PVA";
 const NOUVEAU_JOURS = 30;
@@ -112,7 +115,7 @@ function rafraichir() {
   const j = preparer();
   const s = ss.getSheetByName("Synthèse");
   const depuis = new Date(Date.now() - 30 * 864e5);
-  const data = j.getLastRow() > 1 ? j.getRange(2, 1, j.getLastRow() - 1, 6).getValues() : [];
+  const data = j.getLastRow() > 1 ? j.getRange(2, 1, j.getLastRow() - 1, 6).getValues().filter(r => !horsStats_(r[1])) : [];
   const parCom = {}, parDoc = {};
   for (const [date, com, evt, doc, rub] of data) {
     if (!(date instanceof Date) || !com) continue;
@@ -179,8 +182,8 @@ function documents_() {
 
 /** Membres du groupe des commerciaux ; à défaut, ceux qui ont déjà utilisé l'app. */
 function commerciaux_(vus) {
-  try { const u = GroupsApp.getGroupByEmail(GROUPE).getUsers().map(x => x.getEmail().toLowerCase()); if (u.length) return u.sort(); } catch (e) {}
-  return vus.slice().sort();
+  try { const u = GroupsApp.getGroupByEmail(GROUPE).getUsers().map(x => x.getEmail().toLowerCase()); if (u.length) return u.filter(x => !horsStats_(x)).sort(); } catch (e) {}
+  return vus.filter(x => !horsStats_(x)).sort();
 }
 
 /** Première lecture de chaque document par chaque commercial (depuis sa mise en ligne). */
@@ -212,7 +215,7 @@ function ongletLectures_(docs, prem, coms) {
 /** Met à jour l'onglet Lectures à la demande (le récap du lundi le fait aussi). */
 function majLectures() {
   const j = preparer();
-  const data = j.getLastRow() > 1 ? j.getRange(2, 1, j.getLastRow() - 1, 6).getValues() : [];
+  const data = j.getLastRow() > 1 ? j.getRange(2, 1, j.getLastRow() - 1, 6).getValues().filter(r => !horsStats_(r[1])) : [];
   const docs = documents_(), vus = [...new Set(data.map(r => String(r[1]).toLowerCase()).filter(Boolean))];
   const coms = commerciaux_(vus);
   ongletLectures_(docs, lectures_(data, docs), coms);
@@ -225,7 +228,7 @@ function majLectures() {
 function recapHebdo(dest) {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), tz = ss.getSpreadsheetTimeZone();
   const j = preparer();
-  const data = j.getLastRow() > 1 ? j.getRange(2, 1, j.getLastRow() - 1, 6).getValues() : [];
+  const data = j.getLastRow() > 1 ? j.getRange(2, 1, j.getLastRow() - 1, 6).getValues().filter(r => !horsStats_(r[1])) : [];
   const now = new Date(), d7 = new Date(now - 7 * 864e5), d30 = new Date(now - 30 * 864e5), d3 = new Date(now - 3 * 864e5);
   const dNew = new Date(now - NOUVEAU_JOURS * 864e5), d2 = new Date(now - 2 * 864e5);
 
