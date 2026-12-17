@@ -9,6 +9,7 @@ window.LIDIS_CONFIG = {
   sheetName: "Appli – Messages",
   sheetId: "14MDMKWNH27y0KEAcOEbE1cp_DRebNoLzUeiDJAVkBFs", // le Google Sheet lui-même (lu directement par son identifiant)
   domain: "lidis.fr",
+  invites: ["o.berbinau@gmail.com"],   // adresses hors lidis.fr autorisées à se connecter (hors statistiques et récap)
   trackUrl: "https://script.google.com/macros/s/AKfycbxPsqbGQIj9IPODm4Cn6LgwWC-Pw78pNDxpOxTKp8r5wVdwpWpK4CzYD_obg5es3umVYA/exec",                        // adresse du script Google « Suivi appli » (vide = pas de suivi)
   syncEveryHours: 18,                  // proposer une mise à jour si la dernière date de plus de 18 h
   newDays: 7                           // badge « Nouveau » pendant 7 jours
