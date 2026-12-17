@@ -10,6 +10,8 @@ const CONSERVATION_MOIS = 12; // les lignes plus anciennes sont effacées par pu
 const DESTINATAIRES = "jmherve@lidis.fr,tberbinau@lidis.fr,jpeyrefiche@lidis.fr";
 // Groupe Google des commerciaux : sert à repérer qui n'a pas lu une nouveauté (ou ne s'est jamais connecté).
 const GROUPE = "commerciaux@lidis.fr";
+// Invités hors lidis.fr autorisés à utiliser l'app (même liste que « invites » dans config.js). Leurs actions ne sont pas enregistrées : hors statistiques et récap.
+const INVITES = ["o.berbinau@gmail.com"];
 // Drive partagé « Catalogue en cours » : sert à lister les documents disponibles (tops, flops, nouveautés).
 const DRIVE_CATALOGUES = "0AEfFJMap70CUUk9PVA";
 const NOUVEAU_JOURS = 30;
@@ -22,11 +24,13 @@ function doPost(e) {
   try {
     const body = JSON.parse(e.postData.contents);
     const email = identifier_(body.token);
-    if (!email || !email.toLowerCase().endsWith("@" + DOMAINE)) return reponse_({ ok: false, error: "auth" });
+    const invite = !!email && INVITES.map(x => x.toLowerCase()).indexOf(email.toLowerCase()) >= 0;
+    if (!email || (!email.toLowerCase().endsWith("@" + DOMAINE) && !invite)) return reponse_({ ok: false, error: "auth" });
     if (body.action === "admin") return reponse_({ ok: true, files: listeAdmin_() });
     if (body.action === "fichier") return reponse_(fichierAdmin_(String(body.id || "")));
     if (body.action === "messages") return reponse_({ ok: true, csv: messagesCsv_() });
     if (body.action === "dossier") return reponse_(dossierClient_(body.dossier, email));
+    if (invite) return reponse_({ ok: true, n: 0 }); // invité : rien n'est enregistré dans le Journal
     const journal = preparer();
     const ev = (body.events || []).slice(0, 2000);
     if (ev.length) {
