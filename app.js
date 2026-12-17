@@ -820,12 +820,14 @@ const showVStock = () => $("vStock").classList.toggle("hidden", !vStockOn());
 let stockCodes = null;
 const knownCodes = () => { if (!stockCodes || stockCodes.at !== stock.at) { stockCodes = new Set(); stockCodes.at = stock.at; for (const k in stock.w) for (const a of stock.w[k]) stockCodes.add(a[0].replace(/^0+/, "")); } return stockCodes; };
 /* Codes article d'une page, à partir des morceaux de texte de pdf.js. On recompose chaque ligne (l'ordre du texte n'est pas fiable),
-   puis on cherche les formats des documents LIDIS : « C/24 - 509072 », « 532139 - C/1 », « 554021 - @ » ou « - # », « Réf. 758 479 »,
+   puis on cherche les formats des documents LIDIS : « C/24 - 509072 », « 532139 - C/1 », « 554021 - @ » ou « - # », « Réf. 758 479 », « F149008 » (F8),
    ou un code seul sur 6 chiffres (« 606216 »). Seuls les codes présents dans le fichier de stock sont gardés. */
 const CODE_RE = [
   /(?:^|\s)-\s*0*(\d{3,7})(?![\d,.])/g,
   /(?:^|[^\d,.])0*(\d{3,7})\s*-\s*(?=[^\d\s]|$)/g,
-  /r[ée]f\.?\s*:?\s*(\d{3}\s?\d{3,4}|\d{3,7})(?!\d)/gi
+  /r[ée]f\.?\s*:?\s*(\d{3}\s?\d{3,4}|\d{3,7})(?!\d)/gi,
+  /(?:^|[^\d])F\s?(\d{6})/g,                             // F8 : « F149008 », « F5090720,635HT »
+  /(?:^|[^\d,.])(\d{6})\s+(?=\d+,\d+\s?HT)/g                // « 155515 1,595HT »
 ];
 const CODE_SEUL = /^\s*(0?\d{6})\s*$/; // morceau de texte qui n'est qu'un code (« 606216 »)
 function findCodes(items, known) {
@@ -1201,7 +1203,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.55";
+const APPV = "v1.56";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
