@@ -1057,9 +1057,9 @@ function renderStock() {
     return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
   }).join("") + (hits.length > MAX ? `<p class="foot">${hits.length} articles trouvés, ${MAX} affichés : précisez la recherche.</p>` : "");
 }
-/* « DDM courtes à pousser » : articles en stock dont un lot arrive à DDM dans l'horizon choisi (15, 30 ou 60 jours).
+/* « DDM courtes à pousser » : articles en stock dont un lot arrive à DDM dans l'horizon choisi (15 ou 30 jours).
    Affiché quand la recherche est vide. Une ligne par DDM : seulement les unités de cette DDM, jamais le stock total. */
-const HZ = [15, 30, 60];
+const HZ = [15, 30];
 const horizon = () => HZ.includes(+ls.get("hz")) ? +ls.get("hz") : 30;
 function pushItems(list, hz) {
   const t0 = today0(), lim = t0 + hz * DAY, out = [];
@@ -1135,7 +1135,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.48";
+const APPV = "v1.49";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
