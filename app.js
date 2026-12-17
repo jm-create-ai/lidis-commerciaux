@@ -965,7 +965,7 @@ function renderStock() {
   if (!wh || !stock) { res.innerHTML = ""; return; }
   const list = stock.w[wh] || [];
   const words = nrm($("sq").value).trim().split(" ").filter(Boolean);
-  if (!words.length || words.join("").length < 2) { res.innerHTML = `<p class="foot">Tapez un code article ou une partie de la désignation (au moins 2 caractères). ${list.length.toLocaleString("fr-FR")} articles dans cet entrepôt.</p>`; return; }
+  if (!words.length || words.join("").length < 2) { res.innerHTML = pushList(list) + `<p class="foot">Tapez un code article ou une partie de la désignation (au moins 2 caractères). ${list.length.toLocaleString("fr-FR")} articles dans cet entrepôt.</p>`; return; }
   const hay = stockHay[wh] || (stockHay[wh] = list.map(a => nrm(a[0] + " " + a[1])));
   const q = words.join(" "), hits = [];
   for (let i = 0; i < list.length; i++) if (words.every(w => hay[i].includes(w))) hits.push(list[i]);
@@ -980,6 +980,32 @@ function renderStock() {
     return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
   }).join("") + (hits.length > MAX ? `<p class="foot">${hits.length} articles trouvés, ${MAX} affichés : précisez la recherche.</p>` : "");
 }
+/* « DDM courtes à pousser » : articles en stock dont un lot arrive à DDM dans l'horizon choisi (15, 30 ou 60 jours).
+   Affiché quand la recherche est vide. Quantité = unités des lots concernés, pas le stock total. */
+const HZ = [15, 30, 60];
+const horizon = () => HZ.includes(+ls.get("hz")) ? +ls.get("hz") : 30;
+function pushItems(list, hz) {
+  const t0 = today0(), lim = t0 + hz * DAY, out = [];
+  for (const a of list) {
+    const { lots, total } = stockOf(a);
+    const near = lots.filter(l => l[0] && l[0] <= lim);
+    if (!near.length) continue;
+    out.push({ a, ddm: near[0][0], q: near.reduce((s, l) => s + l[1], 0), total });
+  }
+  return out.sort((x, y) => x.ddm - y.ddm || y.q - x.q);
+}
+function pushList(list) {
+  const hz = horizon(), items = pushItems(list, hz), t0 = today0();
+  const chips = HZ.map(h => `<button data-hz="${h}" aria-pressed="${h === hz}">${h} jours</button>`).join("");
+  const head = `<div class="push"><div class="phead"><b>DDM courtes à pousser</b><span>${items.length ? items.length + " article" + (items.length > 1 ? "s" : "") : "Aucun article"}</span></div>
+    <div class="seg hz" id="sHz" role="group" aria-label="Horizon de DDM">${chips}</div>`;
+  if (!items.length) return head + `<p class="pnone">Rien à pousser : aucun lot n'arrive à DDM dans les ${hz} prochains jours.</p></div>`;
+  return head + items.map(({ a, ddm, q, total }) => {
+    const d = Math.round((ddm - t0) / DAY), when = d <= 0 ? "aujourd'hui" : d === 1 ? "demain" : `dans ${d} j`;
+    return `<div class="sr pr${d <= 7 ? " urg" : ""}"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}${q < total ? ` · ${fmtQ(total)} en stock au total` : ""}</small></div>
+      <div class="sv"><b class="sq">${fmtQ(q)}</b><small>unités à écouler</small><span class="ddm soon">DDM ${fmtD(ddm)} · ${when}</span></div></div>`;
+  }).join("") + "</div>";
+}
 function openStock() {
   $("stockv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ s: 1 }, "");
   renderStock(); track("stock", null, (WH.find(w => w[0] === ls.get("wh")) || [, ""])[1]);
@@ -989,6 +1015,7 @@ function closeStock() { $("stockv").classList.add("hidden"); document.body.style
 $("stockBtn").onclick = openStock;
 $("sClose").onclick = () => history.back();
 $("sWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); renderStock(); $("sq").focus({ preventScroll: true }); };
+$("sRes").onclick = e => { const b = e.target.closest("[data-hz]"); if (!b) return; ls.set("hz", b.dataset.hz); renderStock(); };
 let sT; $("sq").oninput = () => { clearTimeout(sT); sT = setTimeout(renderStock, 150); };
 addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden")) closeStock(); });
 const showStockBtn = () => $("stockBtn").classList.toggle("hidden", !stock);
@@ -1034,7 +1061,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v41";
+const APPV = "v42";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
