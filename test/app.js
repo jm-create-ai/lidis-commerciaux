@@ -187,7 +187,8 @@ async function sync() {
     else ls.set("stockState", stock ? "" : "Stock : aucun fichier trouvé dans le dossier d'administration.");
     // Prix fond de rayon (T6) : le fichier « …tarif…csv » le plus récent du dossier d'administration
     const tarifF = all.filter(f => f.admin && /tarif/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
-    if (tarifF) { try { await loadTarif(tarifF); } catch (e) { reportError("Tarif", e); } }
+    if (tarifF) { try { await loadTarif(tarifF); ls.set("tarifState", ""); } catch (e) { reportError("Tarif", e); ls.set("tarifState", "T6 illisible (" + (e.message || "erreur") + ")."); } }
+    else ls.set("tarifState", "T6 : aucun fichier « tarif » trouvé.");
     showStockBtn();
     // CGV pour la création client (version de test), puis envoi des dossiers en attente
     if (TEST) { try { await loadCgv(all); } catch (e) { reportError("CGV", e); } sendPending(); }
@@ -449,7 +450,8 @@ function render() {
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
   $("who").textContent = (ls.get("email") ? "Connecté : " + ls.get("email") + " · " : "") + "Version " + APPV + (TEST ? " TEST" : "") + (offlineReady === null ? "" : offlineReady ? " · Hors ligne : prêt ✓" : " · Hors ligne : pas encore prêt") + " ·";
   const st = stock ? `Stock du ${new Date(stock.at).toLocaleDateString("fr-FR")} (${Object.values(stock.w).reduce((n, l) => n + l.length, 0).toLocaleString("fr-FR")} lignes).` : (ls.get("stockState") || "");
-  $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""} ${st} ${ls.get("adminState") || ""}`;
+  const t6n = tarif ? Object.keys(tarif).length : 0, t6s = t6n ? `T6 : ${t6n.toLocaleString("fr-FR")} prix.` : (ls.get("tarifState") || "T6 : pas encore chargé.");
+  $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""} ${st} ${t6s} ${ls.get("adminState") || ""}`;
   offBadge();
 }
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
@@ -1121,7 +1123,7 @@ function parseTarif(text) {
 }
 async function loadTarif(f) {
   const key = f.id + "|" + (f.md5Checksum || f.modifiedTime);
-  if (tarif && ls.get("tarifKey") === key) return;
+  if (tarif && Object.keys(tarif).length && ls.get("tarifKey") === key) return; // un tarif vide est relu
   const buf = await (await adminBlob(f)).arrayBuffer();
   let text; try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) { text = new TextDecoder("windows-1252").decode(buf); }
   tarif = parseTarif(text); await put("meta", "tarif", tarif); ls.set("tarifKey", key);
@@ -1205,7 +1207,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.56";
+const APPV = "v1.57";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
