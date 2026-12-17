@@ -886,9 +886,10 @@ function showStockModal(codes, n, one) {
   };
   $("mt").textContent = one ? "Stock du produit" : `Stock · page ${n}`; draw();
   $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
-  $("ok").textContent = "Fermer";
-  $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  $("ok").textContent = "Fermer"; $("mX").classList.remove("hidden");
+  $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mX").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
 }
+$("mX").onclick = () => $("ok").click(); // croix en haut à droite : comme le bouton « Fermer »
 $("vStock").onclick = () => pageStock().catch(e => reportError("Stock page", e));
 $("vShare").onclick = () => { if (vDoc && vFile) shareMenu(); };
 function closeViewer() {
@@ -1173,7 +1174,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.52";
+const APPV = "v1.53";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
