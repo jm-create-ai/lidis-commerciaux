@@ -1,0 +1,1256 @@
+/* LIDIS Commerciaux : catalogues du Drive « Catalogue en cours », consultables hors connexion. */
+(() => {
+"use strict";
+const C = window.LIDIS_CONFIG;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const API = "https://www.googleapis.com/drive/v3";
+const SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+const DAY = 864e5;
+// Version de test (adresse …/test/) : mêmes fichiers, mais données rangées à part pour ne jamais toucher à la vraie app.
+const TEST = /\/test\//.test(location.pathname);
+const LSP = TEST ? "test:" : "";
+const ls = { get(k) { try { return localStorage.getItem(LSP + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(LSP + k, v); } catch (e) {} } };
+const DB_NAME = TEST ? "lidis-test" : "lidis";
+const SS = { get: k => sessionStorage.getItem(LSP + k), set: (k, v) => sessionStorage.setItem(LSP + k, v), del: k => sessionStorage.removeItem(LSP + k) };
+
+/* ---------- stockage local (IndexedDB) ---------- */
+let idb;
+function openDb() {
+  return new Promise((ok, ko) => {
+    const r = indexedDB.open(DB_NAME, 2);
+    r.onupgradeneeded = () => { const d = r.result; for (const n of ["files", "thumbs", "meta", "text"]) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); };
+    r.onsuccess = () => ok(idb = r.result); r.onerror = () => ko(r.error);
+  });
+}
+const tx = (store, mode, fn) => new Promise((ok, ko) => {
+  const t = idb.transaction(store, mode), s = t.objectStore(store); const r = fn(s);
+  t.oncomplete = () => ok(r && r.result); t.onerror = () => ko(t.error); t.onabort = () => ko(t.error);
+});
+const put = (store, k, v) => tx(store, "readwrite", s => s.put(v, k));
+const get = (store, k) => tx(store, "readonly", s => s.get(k));
+const del = (store, k) => tx(store, "readwrite", s => s.delete(k));
+const keys = store => tx(store, "readonly", s => s.getAllKeys());
+
+/* ---------- état ---------- */
+let index = [], rows = [], have = new Set(), thumbs = new Map(), banImgs = new Map(), cat = "all", syncing = false, textCache = null;
+const nrm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
+
+// Mise en avant : seule la dernière (ou celle placée en tête par l'admin) est affichée, les précédentes sont masquées partout
+let oldDest = new Set();
+function computeOld() { const d = index.filter(f => f.cat === "destockage").sort(byPin); oldDest = new Set(d.slice(1).map(f => f.id)); }
+const shown = f => !f.cat.startsWith("_") && !oldDest.has(f.id);
+// Libellés à l'affichage (s'appliquent aussi aux tablettes déjà synchronisées)
+const LABELS = { destockage: "Mise en avant" };
+const lab = f => LABELS[f.cat] || f.label;
+// Ordre des rubriques : Mise en avant d'abord, puis Catalogues
+const ORDER = { destockage: 0, catalogues: 1 };
+const ord = f => ORDER[f.cat] ?? f.order;
+
+/* ---------- classement des fichiers ---------- */
+function classify(file, folders) {
+  const chain = [];
+  let p = file.parents && file.parents[0];
+  while (p && p !== C.driveId && folders[p]) { chain.unshift(folders[p]); p = folders[p].parents && folders[p].parents[0]; }
+  const name = file.name;
+  if (file.admin) return { cat: "_banners", label: "Bannières", order: 9, group: "" };
+  if (!chain.length) {
+    if (/d[ée]stock/i.test(name)) return { cat: "destockage", label: "Mise en avant", order: 1, group: "" };
+    return { cat: "catalogues", label: "Catalogues", order: 0, group: "" };
+  }
+  const top = chain[0].name.trim(), group = chain.slice(1).map(f => f.name.trim()).join(" · ");
+  if (/banni[eè]re/i.test(top)) return { cat: "_banners", label: "Bannières", order: 9, group: "" }; // visuels de la bannière, pas affichés en rayon
+  if (/book/i.test(top)) return { cat: "books", label: "Books", order: 2, group };
+  if (/offre/i.test(top)) return { cat: "offres", label: "Offres", order: 3, group: [top, group].filter(Boolean).join(" · ") };
+  if (/fiche/i.test(top)) return { cat: "fiches", label: "Fiches techniques", order: 4, group: group || "Divers" };
+  return { cat: "f-" + chain[0].id, label: top, order: 5, group };
+}
+const title = n => n.replace(/\.(pdf|jpe?g|png)$/i, "").trim();
+const stamp = f => Math.max(Date.parse(f.created) || 0, Date.parse(f.modified) || 0);
+const isNew = f => Date.now() - stamp(f) < C.newDays * DAY;
+const mb = b => b >= 1073741824 ? (b / 1073741824).toFixed(1).replace(".", ",") + " Go" : (b / 1048576).toFixed(b > 1048576 * 10 ? 0 : 1).replace(".", ",") + " Mo";
+const fmtDay = t => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+
+/* ---------- connexion Google ---------- */
+let token = null, tokenExp = 0, gisReady = null;
+try { const t = JSON.parse(SS.get("tok") || "null"); if (t && t.exp > Date.now() + 60000) { token = t.v; tokenExp = t.exp; } } catch (e) {}
+function loadGis() {
+  return gisReady ||= new Promise((ok, ko) => {
+    const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client"; s.async = true;
+    s.onload = ok; s.onerror = () => { gisReady = null; ko(new Error("Pas de réseau pour se connecter.")); };
+    document.head.appendChild(s);
+  });
+}
+async function getToken() {
+  if (token && tokenExp > Date.now() + 60000) return token;
+  if (!C.clientId) throw new Error("App non configurée : l'ID client Google manque dans config.js.");
+  await loadGis();
+  return new Promise((ok, ko) => {
+    const client = google.accounts.oauth2.initTokenClient({
+      client_id: C.clientId, scope: SCOPE, hd: C.domain, login_hint: ls.get("email") || undefined,
+      callback: r => {
+        if (r.error) return ko(new Error("Connexion refusée (" + r.error + ")."));
+        token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000;
+        try { SS.set("tok", JSON.stringify({ v: token, exp: tokenExp })); } catch (e) {}
+        ok(token);
+      },
+      error_callback: e => ko(new Error(e && e.type === "popup_closed" ? "Connexion annulée." : "Connexion impossible."))
+    });
+    client.requestAccessToken({ prompt: ls.get("email") ? "" : undefined });
+  });
+}
+async function api(path, as = "json", onChunk) {
+  const r = await fetch(path.startsWith("http") ? path : API + path, { headers: { Authorization: "Bearer " + token } });
+  if (r.status === 401) { token = null; SS.del("tok"); throw new Error("Session expirée : touchez Mettre à jour."); }
+  if (!r.ok) throw new Error("Drive a répondu " + r.status);
+  if (as === "json") return r.json();
+  if (as === "text") return r.text();
+  if (!r.body || !onChunk) return r.blob();
+  const reader = r.body.getReader(), parts = [];
+  for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); onChunk(value.length); }
+  return new Blob(parts, { type: r.headers.get("content-type") || "application/pdf" });
+}
+
+/* ---------- synchronisation ---------- */
+function progress(frac, text) {
+  $("prog").classList.toggle("hidden", frac == null);
+  if (frac != null) $("progBar").style.width = Math.round(frac * 100) + "%";
+  if (text) $("state").textContent = text;
+}
+async function sync() {
+  if (syncing) return; syncing = true; offBadge();
+  $("prompt").classList.add("hidden"); $("syncBtn").disabled = true;
+  $("loginBtn").disabled = true; $("loginBtn").textContent = "Connexion en cours…"; $("helloMsg").textContent = "";
+  try {
+    progress(0, "Connexion…");
+    await getToken();
+    if (!ls.get("email")) { try { const a = await api("/about?fields=user(emailAddress)"); ls.set("email", a.user.emailAddress); } catch (e) {} }
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    progress(0.02, "Lecture du Drive…");
+    const all = []; let pt = "";
+    do {
+      const q = new URLSearchParams({ corpora: "drive", driveId: C.driveId, includeItemsFromAllDrives: "true", supportsAllDrives: "true",
+        q: "trashed = false", pageSize: "1000", fields: "nextPageToken,files(id,name,mimeType,parents,size,md5Checksum,modifiedTime,createdTime)" });
+      if (pt) q.set("pageToken", pt);
+      const r = await api("/files?" + q); all.push(...r.files); pt = r.nextPageToken || "";
+    } while (pt);
+
+    // Dossier d'administration (Sheet + visuels de bannière), hors du Drive des commerciaux
+    if (C.adminFolderId) {
+      try {
+        const q = new URLSearchParams({ q: `'${C.adminFolderId}' in parents and trashed = false`, supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+          pageSize: "200", fields: "files(id,name,mimeType,size,md5Checksum,modifiedTime,createdTime)" });
+        const r = await api("/files?" + q);
+        for (const f of r.files) all.push({ ...f, parents: ["__admin"], admin: true });
+      } catch (e) { ls.set("msgState", "Dossier d'administration illisible (" + (e.message || "erreur") + ")"); }
+    }
+    // Le Drive ne donne pas toujours aux commerciaux la liste de ce dossier (partage par groupe) :
+    // on la demande alors au script de suivi, qui la lit avec les droits du propriétaire.
+    let adminVia = "Drive";
+    if (C.trackUrl && C.adminFolderId && !all.some(f => f.admin && /\.csv$/i.test(f.name))) {
+      try {
+        const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action: "admin" }) });
+        const j = await r.json();
+        if (j && j.ok && Array.isArray(j.files)) { for (const f of j.files) if (!all.some(x => x.id === f.id)) all.push({ ...f, parents: ["__admin"], admin: true }); adminVia = "script"; }
+        else { adminVia = j && j.ok ? "script de suivi à mettre à jour" : "script : " + ((j && j.error) || "réponse invalide"); reportError("Dossier admin", adminVia); }
+      } catch (e) { reportError("Dossier admin", e); }
+    }
+    ls.set("adminState", `Dossier admin : ${all.filter(f => f.admin).length} fichier(s) (${adminVia}).`);
+    const folders = {}; for (const f of all) if (f.mimeType === "application/vnd.google-apps.folder") folders[f.id] = f;
+    const docs = all.filter(f => f.mimeType === "application/pdf" || /^image\/(jpeg|png)$/.test(f.mimeType)).map(f => ({
+      id: f.id, name: f.name, mime: f.mimeType, size: +f.size || 0, md5: f.md5Checksum || f.modifiedTime,
+      created: f.createdTime, modified: f.modifiedTime, ...classify(f, folders) }));
+
+    // Message et bannière depuis le Google Sheet
+    // On lit d'abord le Sheet par son identifiant, sinon on le cherche par son nom.
+    const found = [...all].sort((x, y) => (y.admin ? 1 : 0) - (x.admin ? 1 : 0)).find(f => f.mimeType === "application/vnd.google-apps.spreadsheet" && f.name.trim().toLowerCase() === C.sheetName.toLowerCase());
+    const sheetIds = [...new Set([C.sheetId, found && found.id].filter(Boolean))];
+    let sheetErr = "Google Sheet des messages introuvable";
+    for (const id of sheetIds) {
+      try {
+        rows = parseCsv(await api("/files/" + id + "/export?mimeType=text%2Fcsv", "text"));
+        await put("meta", "rows", rows); sheetErr = ""; break;
+      } catch (e) { sheetErr = "Messages illisibles (" + (e.message || "erreur") + ")"; }
+    }
+    if (sheetErr) {
+      try { const j = await viaScript("messages"); if (typeof j.csv !== "string") throw new Error("script de suivi à mettre à jour"); rows = parseCsv(j.csv); await put("meta", "rows", rows); sheetErr = ""; }
+      catch (e) { sheetErr += " · " + (e.message || "secours impossible"); reportError("Messages", sheetErr); }
+    }
+    ls.set("msgState", sheetErr || `Messages et bannière à jour (${rows.length} lignes)`);
+    // Stock & DDM : le fichier « Stock…csv » le plus récent du dossier d'administration
+    const stockF = all.filter(f => f.admin && /stock/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
+    if (stockF) { try { await loadStock(stockF); ls.set("stockState", ""); } catch (e) { reportError("Stock", e); ls.set("stockState", "Stock illisible (" + (e.message || "erreur") + ")."); flushTrack(); } }
+    else ls.set("stockState", stock ? "" : "Stock : aucun fichier trouvé dans le dossier d'administration.");
+    showStockBtn();
+    // Ce qui a changé
+    const old = new Map(index.map(f => [f.id, f])), stored = new Set(await keys("files"));
+    const todo = docs.filter(f => !stored.has(f.id) || !old.has(f.id) || old.get(f.id).md5 !== f.md5);
+    const keep = new Set(docs.map(f => f.id));
+    for (const id of stored) if (!keep.has(id)) { await del("files", id); await del("thumbs", id); have.delete(id); }
+    for (const f of todo) if (stored.has(f.id)) { await del("files", f.id); have.delete(f.id); } // version modifiée : l'ancienne n'est plus valable
+
+    // La liste est enregistrée tout de suite : l'écran principal s'affiche, avec la barre d'avancement,
+    // et une coupure (app fermée, tablette en veille) reprend là où elle s'est arrêtée.
+    index = docs; await put("meta", "index", index);
+    showMain(); render();
+
+    // Téléchargements, 3 à la fois, les plus utiles d'abord
+    todo.sort((a, b) => ord(a) - ord(b) || stamp(b) - stamp(a));
+    // Place libre sur la tablette : on prévient avant de lancer, puis on télécharge en priorité ce qui rentre
+    const need = todo.reduce((s, f) => s + f.size, 0);
+    let full = false;
+    try {
+      if (navigator.storage && navigator.storage.estimate && need) {
+        const est = await navigator.storage.estimate(), free = (est.quota || 0) - (est.usage || 0);
+        if (est.quota && need * 1.1 > free) {
+          full = true;
+          reportError("Place", `besoin ${mb(need)}, libre ${mb(Math.max(0, free))}`);
+          alert2(`Il faut ${mb(need)} pour télécharger les documents, mais il ne reste que ${mb(Math.max(0, free))} de place pour l'app sur cette tablette. Les documents les plus importants seront téléchargés en premier. Libérez de la place (photos, vidéos, apps inutilisées), puis touchez « Mettre à jour ».`);
+        }
+      }
+    } catch (e) {}
+    let quota = false;
+    const total = todo.reduce((s, f) => s + f.size, 0) || 1; let done = 0, fails = 0, n = 0;
+    const tick = () => progress(0.05 + 0.85 * done / total, `Téléchargement ${n}/${todo.length} · ${mb(done)} sur ${mb(total)}`);
+    let i = 0;
+    const worker = async () => {
+      while (i < todo.length) {
+        const f = todo[i++];
+        try {
+          const blob = f.cat === "_banners" ? await adminBlob(f, k => { done += k; tick(); }) : await api("/files/" + f.id + "?alt=media&supportsAllDrives=true", "blob", k => { done += k; tick(); });
+          await put("files", f.id, blob); await del("thumbs", f.id); have.add(f.id);
+          if (n % 5 === 0) render();
+        } catch (e) {
+          fails++; if (/Session expirée/.test(e.message)) throw e;
+          if (e && (e.name === "QuotaExceededError" || /quota/i.test(e.message || ""))) { quota = true; i = todo.length; }
+          else reportError("Téléchargement", (e.message || e) + " · " + title(f.name));
+        }
+        n++; tick();
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+
+    ls.set("lastSync", String(Date.now()));
+    track("mise à jour", null, todo.length + " fichier(s) téléchargé(s)");
+    have = new Set(await keys("files"));
+    render();
+    background(); // aperçus, premières pages, index du texte : en fond, sans bloquer la mise à jour
+    if (quota) {
+      reportError("Place", "mémoire pleine, " + fails + " fichier(s) non téléchargé(s)");
+      progress(null, `Mémoire de la tablette pleine : ${fails} fichier(s) non téléchargé(s)`);
+      alert2(`La mémoire de la tablette est pleine : ${fails} document(s) n'ont pas pu être téléchargés. Libérez de la place (photos, vidéos, apps inutilisées), puis touchez « Mettre à jour ».`);
+    } else progress(null, fails ? `À jour, ${fails} fichier(s) non téléchargé(s)` : stateText());
+    showMain(); if (!quota && !full) maybeNews(true); flushTrack();
+  } catch (e) {
+    if (navigator.onLine) reportError("Mise à jour", e);
+    progress(null, e.message || "Échec de la mise à jour");
+    if (!index.length) { showHello(); $("helloMsg").textContent = e.message || "Échec de la connexion."; }
+  } finally {
+    flushTrack();
+    syncing = false; $("syncBtn").disabled = false; offBadge();
+    $("loginBtn").textContent = "Se connecter avec Google"; $("loginBtn").disabled = !$("cgu").checked;
+  }
+}
+
+/* ---------- aperçus de couverture ---------- */
+/* ---------- Ouverture rapide des PDF ----------
+   Le PDF est lu par morceaux dans la tablette (seules les parties utiles à la page affichée),
+   au lieu d'être chargé en entier en mémoire. Un « worker » pdf.js reste prêt pour la lecture,
+   un autre sert aux tâches de fond (aperçus, index du texte) pour ne jamais la ralentir. */
+const pdfWorkers = {};
+function pdfWorker(kind) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+  return pdfWorkers[kind] || (pdfWorkers[kind] = new pdfjsLib.PDFWorker({ name: "lidis-" + kind }));
+}
+async function pdfFrom(blob, kind = "view") {
+  const worker = pdfWorker(kind);
+  if (blob.size < 3e6 || !pdfjsLib.PDFDataRangeTransport)
+    return pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), worker, isEvalSupported: false }).promise;
+  const t = new pdfjsLib.PDFDataRangeTransport(blob.size, null);
+  t.abort = () => { t.dead = true; };
+  t.requestDataRange = (b, e) => blob.slice(b, e).arrayBuffer().then(buf => { if (!t.dead) t.onDataRange(b, new Uint8Array(buf)); });
+  return pdfjsLib.getDocument({ range: t, worker, isEvalSupported: false, rangeChunkSize: 524288, disableAutoFetch: true, disableStream: true }).promise;
+}
+const viewerOpen = () => !$("viewer").classList.contains("hidden");
+const waitViewerClosed = async () => { while (viewerOpen()) await new Promise(r => setTimeout(r, 800)); };
+
+async function makeThumbs() {
+  if (!window.pdfjsLib) return;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+  const done = new Set(await keys("thumbs"));
+  const need = index.filter(f => f.cat !== "fiches" && shown(f) && have.has(f.id) && !done.has(f.id));
+  let k = 0;
+  for (const f of need) {
+    progress(0.9 + 0.1 * k++ / need.length, `Préparation des aperçus ${k}/${need.length}`);
+    try {
+      const blob = await get("files", f.id);
+      let out;
+      if (f.mime.startsWith("image/")) out = blob;
+      else {
+        await waitViewerClosed();
+        const doc = await pdfFrom(blob, "bg");
+        const page = await doc.getPage(1), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 360 / v0.width });
+        const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
+        await page.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise;
+        out = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.72)); doc.destroy();
+      }
+      if (out) await put("thumbs", f.id, out);
+    } catch (e) {}
+  }
+  await loadThumbs();
+}
+async function loadThumbs() {
+  for (const u of thumbs.values()) URL.revokeObjectURL(u);
+  thumbs.clear();
+  for (const id of await keys("thumbs")) { const b = await get("thumbs", id); if (b) thumbs.set(id, URL.createObjectURL(b)); }
+  for (const u of banImgs.values()) URL.revokeObjectURL(u);
+  banImgs.clear();
+  for (const f of index.filter(f => f.cat === "_banners" && have.has(f.id))) {
+    const b = await get("files", f.id); if (b) banImgs.set(f.name.toLowerCase().replace(/\.(jpe?g|png)$/, ""), URL.createObjectURL(b));
+  }
+}
+
+/* ---------- texte des PDF, pour la recherche dans le contenu ---------- */
+async function indexText() {
+  if (!window.pdfjsLib) return;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+  const ids = new Set(index.map(f => f.id));
+  for (const id of await keys("text")) if (!ids.has(id)) await del("text", id);
+  const need = [];
+  for (const f of index) if (shown(f) && f.mime === "application/pdf" && have.has(f.id)) { const t = await get("text", f.id); if (!t || t.md5 !== f.md5) need.push(f); }
+  let k = 0;
+  for (const f of need) {
+    k++; // en fond : pas de barre d'avancement
+    try {
+      await waitViewerClosed();
+      const doc = await pdfFrom(await get("files", f.id), "bg");
+      const pages = [];
+      for (let n = 1; n <= doc.numPages; n++) { if (viewerOpen()) await waitViewerClosed(); const pg = await doc.getPage(n); const tc = await pg.getTextContent(); pages.push(nrm(tc.items.map(i => i.str).join(" "))); pg.cleanup(); }
+      doc.destroy(); await put("text", f.id, { md5: f.md5, pages });
+    } catch (e) { await put("text", f.id, { md5: f.md5, pages: [] }); }
+  }
+}
+async function loadText() {
+  if (textCache) return textCache;
+  const m = new Map(); for (const id of await keys("text")) { const t = await get("text", id); if (t && t.pages.length) m.set(id, t.pages); }
+  return textCache = m;
+}
+let searchSeq = 0;
+async function searchText(q) {
+  const seq = ++searchSeq, words = nrm(q).split(" ").filter(w => w.length > 1);
+  if (!words.length) return;
+  const tm = await loadText(); if (seq !== searchSeq) return;
+  const hits = [];
+  for (const f of index) {
+    const pages = shown(f) && tm.get(f.id); if (!pages) continue;
+    const ps = []; pages.forEach((t, i) => { if (words.every(w => t.includes(w))) ps.push(i + 1); });
+    if (ps.length) hits.push({ f, ps });
+  }
+  hits.sort((a, b) => b.ps.length - a.ps.length);
+  const box = $("textHits"); if (!box || seq !== searchSeq) return;
+  box.innerHTML = hits.length ? `<section class="shelf"><h3>Dans le contenu des documents<span>${hits.length} document${hits.length > 1 ? "s" : ""}</span></h3><div class="list">${hits.slice(0, 40).map(h =>
+    `<div class="hit"><b>${esc(title(h.f.name))}</b> <small>${esc(lab(h.f))}</small><div class="pgs">${h.ps.slice(0, 15).map(n => `<button data-open="${esc(h.f.id)}" data-page="${n}">p. ${n}</button>`).join("")}${h.ps.length > 15 ? `<small>+ ${h.ps.length - 15} pages</small>` : ""}</div></div>`).join("")}</div></section>`
+    : (q.length >= 3 ? '<p class="foot">Aucun résultat dans le contenu des documents.</p>' : "");
+}
+
+/* ---------- Google Sheet : message et bannière ---------- */
+function parseCsv(t) {
+  const out = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true; else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && t[i + 1] === "\n") i++; row.push(cell); out.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); out.push(row); }
+  const head = (out.shift() || []).map(h => h.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\W+/g, "_"));
+  return out.filter(r => r.some(x => x.trim())).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] || "").trim()])));
+}
+function until(s) {
+  if (!s) return Infinity;
+  let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return new Date(+m[3], m[2] - 1, +m[1], 23, 59).getTime();
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return new Date(+m[1], m[2] - 1, +m[3], 23, 59).getTime();
+  return Infinity;
+}
+const liveRows = type => rows.filter(r => (r.type || "").toLowerCase() === type && until(r.jusqu_au) >= Date.now());
+// Ordre choisi par l'admin : lignes « ordre » du Sheet, dans l'ordre des lignes.
+// Colonne titre = nom du document (ou son début), sans .pdf.
+function pinRank(f) {
+  const n = title(f.name).toLowerCase(), pins = liveRows("ordre").map(r => (r.titre || "").trim().toLowerCase()).filter(Boolean);
+  const i = pins.findIndex(p => n === p || n.startsWith(p)); return i < 0 ? Infinity : i;
+}
+const byPin = (a, b) => { const x = pinRank(a), y = pinRank(b); return x === y ? stamp(b) - stamp(a) : x - y; };
+const safeLink = u => /^https:\/\//.test(u || "") ? u : "";
+
+/* ---------- affichage ---------- */
+const ICON = '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10 6h22l6 6v30H10z"/><path d="M32 6v6h6M16 20h16M16 27h16M16 34h10"/></svg>';
+function stateText() {
+  const t = +ls.get("lastSync");
+  if (!t) return "Jamais synchronisé";
+  const d = new Date(t), today = new Date().toDateString() === d.toDateString();
+  return "À jour " + (today ? "aujourd'hui à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + fmtDay(t)) + (navigator.onLine ? "" : " · hors ligne");
+}
+function cats() {
+  const m = new Map(); for (const f of index) if (shown(f) && !m.has(f.cat)) m.set(f.cat, { cat: f.cat, label: lab(f), order: ord(f) });
+  return [...m.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+}
+function renderChips() {
+  $("chips").innerHTML = [{ cat: "all", label: "Tout" }, ...cats()].map(c => `<button data-c="${esc(c.cat)}" aria-pressed="${c.cat === cat}">${esc(c.label)}</button>`).join("");
+}
+function tile(f) {
+  const kc = ["catalogues", "destockage", "books", "offres"].includes(f.cat) ? f.cat : "other";
+  const th = thumbs.get(f.id);
+  return `<div class="tile k-${kc}" data-open="${esc(f.id)}" role="button" tabindex="0"><div class="cover">${th ? `<img src="${th}" alt="" loading="lazy">` : ICON}${isNew(f) ? '<span class="badge">Nouveau</span>' : ""}${have.has(f.id) ? "" : '<span class="miss">Pas encore téléchargé</span>'}</div><div class="tx"><b>${esc(title(f.name))}</b><small>${f.group ? esc(f.group) + " · " : ""}${esc(fmtDay(stamp(f)))}</small></div></div>`;
+}
+function hero(f) {
+  const th = thumbs.get(f.id);
+  return `<div class="hero" data-open="${esc(f.id)}" role="button" tabindex="0"><div class="hcov">${th ? `<img src="${th}" alt="">` : ICON}</div><div class="htx"><span class="badge" style="position:static">${isNew(f) ? "Nouveau" : "À la une"}</span><h4>${esc(title(f.name))}</h4><small>Ajouté le ${esc(fmtDay(stamp(f)))}${have.has(f.id) ? "" : " · pas encore téléchargé"}</small><span class="go">Ouvrir le document</span></div></div>`;
+}
+function li(f) {
+  return `<div class="li" data-open="${esc(f.id)}" role="button" tabindex="0"><span>${esc(title(f.name))}${isNew(f) ? ' <span class="badge" style="position:static">Nouveau</span>' : ""}</span><small>${have.has(f.id) ? mb(f.size) : "à télécharger"}</small></div>`;
+}
+function render() {
+  computeOld(); renderChips(); renderBanner();
+  const q = $("q").value.trim(), nq = nrm(q);
+  const all = index.filter(f => shown(f));
+  const list = all.filter(f => (cat === "all" || f.cat === cat) && (!nq || nrm(f.name + " " + f.group + " " + lab(f)).includes(nq)));
+  let top = "";
+  if (!q && cat === "all") {
+    let last = null; try { last = JSON.parse(ls.get("last") || "null"); } catch (e) {}
+    const lf = last && index.find(f => f.id === last.id && have.has(f.id));
+    if (lf) top += `<div class="resume" data-open="${esc(lf.id)}" data-page="${last.page || 1}" role="button" tabindex="0"><span class="k">Reprendre</span><b>${esc(title(lf.name))}</b><small>${last.page > 1 ? "page " + last.page : esc(lab(lf))}</small><span class="go">›</span></div>`;
+  }
+  const body = cats().map(c => {
+    let g = list.filter(f => f.cat === c.cat); if (!g.length) return "";
+    g.sort(byPin);
+    let inner;
+    if (c.cat === "destockage" && !q) {
+      inner = hero(g[0]);
+    } else if (c.cat === "fiches") {
+      const groups = [...new Set(g.map(f => f.group))].sort((a, b) => a.localeCompare(b));
+      inner = `<div class="list">${groups.map(gr => { const it = g.filter(f => f.group === gr).sort((a, b) => a.name.localeCompare(b.name));
+        return `<details${q ? " open" : ""}><summary>${esc(gr)} <span>${it.length}</span></summary>${it.map(li).join("")}</details>`; }).join("")}</div>`;
+    } else inner = `<div class="grid">${g.map(tile).join("")}</div>`;
+    return `<section class="shelf feat-${c.cat === "destockage" ? 1 : 0}"><h3>${esc(c.label)}<span>${g.length} document${g.length > 1 ? "s" : ""}</span></h3>${inner}</section>`;
+  }).join("");
+  const none = !list.length ? `<div class="empty">${index.length ? (q ? "Aucun titre ne correspond." : "Aucun document.") : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>` : "";
+  $("shelves").innerHTML = top + body + none + '<div id="textHits"></div>';
+  if (nq.length >= 3) { $("textHits").innerHTML = '<p class="foot">Recherche dans le contenu…</p>'; searchText(q); }
+  const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
+  $("who").textContent = (ls.get("email") ? "Connecté : " + ls.get("email") + " · " : "") + "Version " + APPV + (TEST ? " TEST" : "") + (offlineReady === null ? "" : offlineReady ? " · Hors ligne : prêt ✓" : " · Hors ligne : pas encore prêt") + " ·";
+  const st = stock ? `Stock du ${new Date(stock.at).toLocaleDateString("fr-FR")} (${Object.values(stock.w).reduce((n, l) => n + l.length, 0).toLocaleString("fr-FR")} lignes).` : (ls.get("stockState") || "");
+  $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""} ${st} ${ls.get("adminState") || ""}`;
+  offBadge();
+}
+$("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
+let qt; $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(render, 250); });
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-open]"); if (b) openDoc(b.dataset.open, +b.dataset.page || 1);
+});
+document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[data-open][role=button]")) { e.preventDefault(); openDoc(e.target.dataset.open, +e.target.dataset.page || 1); } });
+
+/* ---------- bannière ---------- */
+let bTimer = null, bIdx = 0, bTouched = 0;
+function renderBanner() {
+  const bs = [...liveRows("lidis"), ...liveRows("fournisseur")];
+  $("promo").classList.toggle("hidden", !bs.length || !index.length);
+  $("car").innerHTML = bs.map(b => {
+    const k = (b.type || "").toLowerCase() === "fournisseur" ? "fournisseur" : "lidis", u = safeLink(b.lien);
+    const img = banImgs.get((b.image || "").toLowerCase().replace(/\.(jpe?g|png)$/, ""));
+    const inner = img ? `<img src="${img}" alt="${esc(b.titre)}">`
+      : `<div class="k">${k === "lidis" ? "Info LIDIS" : "Partenaire fournisseur"}</div><h2>${esc(b.titre)}</h2>${b.texte ? `<p>${esc(b.texte)}</p>` : ""}`;
+    const cls = `slide ${k}${img ? " pic" : ""}`;
+    return u ? `<a class="${cls}" href="${esc(u)}" target="_blank" rel="noopener">${inner}</a>` : `<div class="${cls}">${inner}</div>`;
+  }).join("");
+  $("dots").innerHTML = bs.length > 1 ? bs.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("") : "";
+  clearInterval(bTimer); bIdx = 0;
+  if (bs.length > 1) bTimer = setInterval(() => {
+    if (Date.now() - bTouched < 8000 || document.hidden) return; // pause après un geste de l'utilisateur
+    const c = $("car"); if (!c.children.length) return;
+    bIdx = (Math.round(c.scrollLeft / Math.max(1, c.clientWidth)) + 1) % c.children.length;
+    c.scrollTo({ left: c.children[bIdx].offsetLeft - c.offsetLeft, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+  }, 5000);
+}
+for (const ev of ["touchstart", "pointerdown", "wheel"]) $("car").addEventListener(ev, () => { bTouched = Date.now(); }, { passive: true });
+$("car").addEventListener("scroll", () => { const c = $("car"), i = Math.round(c.scrollLeft / Math.max(1, c.clientWidth)); [...$("dots").children].forEach((d, j) => d.classList.toggle("on", i === j)); }, { passive: true });
+
+/* ---------- pop-up nouveautés ---------- */
+function maybeNews(auto) {
+  computeOld();
+  const seen = +ls.get("seenAt") || Date.now() - C.newDays * DAY;
+  const fresh = index.filter(f => shown(f) && stamp(f) > (auto ? seen : Date.now() - C.newDays * DAY)).sort((a, b) => stamp(b) - stamp(a));
+  const msgs = liveRows("message"), key = msgs.map(m => m.titre + m.texte).join("|"), msgNew = msgs.length && key !== ls.get("seenMsg");
+  if (auto && !fresh.length && !msgNew) return;
+  if (!$("viewer").classList.contains("hidden")) return;
+  let h = msgs.map(m => `<div class="quote">${m.titre ? `<b>${esc(m.titre)}</b>` : ""}${esc(m.texte)}</div>`).join("");
+  const item = f => `<li><button data-open="${esc(f.id)}">${esc(title(f.name))}<small>${esc(lab(f))} · ${esc(fmtDay(stamp(f)))}</small></button></li>`;
+  h += fresh.length ? `<p><b>${fresh.length} nouveau${fresh.length > 1 ? "x" : ""} document${fresh.length > 1 ? "s" : ""}</b></p><ul class="nl">${fresh.slice(0, 5).map(item).join("")}</ul>`
+    + (fresh.length > 5 ? `<details class="more"><summary>Voir les ${fresh.length - 5} autres</summary><ul class="nl">${fresh.slice(5, 40).map(item).join("")}</ul></details>` : "")
+    : (msgs.length ? "" : "<p>Aucun nouveau document cette semaine.</p>");
+  $("mBody").innerHTML = h; $("ov").classList.remove("hidden");
+  document.querySelector(".modal").scrollTop = 0; $("ok").focus({ preventScroll: true });
+  $("ov").dataset.key = key;
+}
+function closeNews() { ls.set("seenAt", String(Date.now())); ls.set("seenMsg", $("ov").dataset.key || ""); $("ov").classList.add("hidden"); }
+$("ok").onclick = closeNews;
+$("mBody").addEventListener("click", e => { if (e.target.closest("[data-open]")) closeNews(); });
+$("newsBtn").onclick = () => maybeNews(false);
+
+/* ---------- lecteur PDF hors connexion ---------- */
+let vDoc = null, vNum = 0, vZoom = 1, vObs = null, vRatio = 1.414, vRendered = new Map(), vUrl = null, vFile = null, vCur = 1, vStart = 1, vBlob = null;
+async function openDoc(id, page = 1) {
+  const f = index.find(x => x.id === id); if (!f) return;
+  const blob = have.has(id) ? await get("files", id) : null; vBlob = blob;
+  if (!blob) { alert2("Ce document n'est pas encore dans la tablette. Faites une mise à jour en Wi-Fi."); return; }
+  track("document", f);
+  vFile = f; vCur = vStart = page; $("vShare").classList.toggle("hidden", f.mime.startsWith("image/")); showVStock();
+  ls.set("last", JSON.stringify({ id, page }));
+  $("viewer").classList.remove("hidden"); $("vTitle").textContent = title(f.name); $("pages").innerHTML = '<p style="color:#fff;text-align:center">Ouverture…</p>';
+  document.body.style.overflow = "hidden"; vZoom = 1; history.pushState({ v: 1 }, "");
+  if (f.mime.startsWith("image/")) { vUrl = URL.createObjectURL(blob); $("pages").innerHTML = `<img src="${vUrl}" alt="" style="display:block;max-width:100%;margin:auto">`; $("vInfo").textContent = ""; return; }
+  const goStart = () => { if (vStart > 1) { const el = pgs()[vStart - 1]; if (el) $("pages").scrollTop = el.offsetTop; } showPage(); };
+  // Document déjà ouvert une fois : on affiche tout de suite les pages gardées en cache, pendant que le PDF se charge
+  const info = pInfo()[id], known = info && info.m === f.md5;
+  if (known) { vNum = info.n; vRatio = info.r; layout(); goStart(); }
+  try {
+    const doc = await pdfFrom(blob, "view");
+    if (vFile !== f) { doc.destroy(); return; } // fermé entre-temps
+    vDoc = doc;
+    const p1 = await vDoc.getPage(1), v = p1.getViewport({ scale: 1 });
+    const r = v.height / v.width, changed = !known || vNum !== vDoc.numPages || Math.abs(r - vRatio) > 0.001;
+    vNum = vDoc.numPages; vRatio = r; savePInfo(id, f.md5, vNum, r);
+    if (changed) { layout(); goStart(); } else { vMiss.clear(); schedule(); }
+  } catch (e) { if (vFile === f) $("pages").innerHTML = '<p style="color:#fff;text-align:center">Impossible d\'ouvrir ce document.</p>'; }
+}
+// Nombre de pages et format de chaque PDF déjà ouvert (pour l'afficher sans attendre)
+const pInfo = () => { try { return JSON.parse(ls.get("pinfo") || "{}"); } catch (e) { return {}; } };
+function savePInfo(id, m, n, r) { const o = pInfo(); o[id] = { m, n, r }; ls.set("pinfo", JSON.stringify(o)); }
+// Les pages sont dans un conteneur #pgw, que le geste de zoom agrandit en direct avant le nouveau rendu.
+const pgs = () => { const w = $("pgw"); return w ? w.children : []; };
+function layout() {
+  if (!vNum) return;
+  const box = $("pages"), w = Math.min(box.clientWidth - 20, 1100) * vZoom, keepTop = box.scrollTop / Math.max(1, box.scrollHeight);
+  if (vObs) vObs.disconnect(); vRendered.clear(); vGen++;
+  box.innerHTML = `<div id="pgw">${Array.from({ length: vNum }, (_, i) => `<div class="pg" data-p="${i + 1}" style="width:${w}px;height:${Math.round(w * vRatio)}px"><span class="n">${i + 1}</span></div>`).join("")}</div>`;
+  box.scrollTop = keepTop * box.scrollHeight;
+  vWant.clear(); vMiss.clear();
+  vObs = new IntersectionObserver(es => {
+    for (const e of es) { const n = +e.target.dataset.p; if (e.isIntersecting) vWant.add(n); else vWant.delete(n); }
+    schedule();
+  }, { root: box, rootMargin: "2400px 400px" });
+  for (const el of pgs()) vObs.observe(el);
+}
+// Zoom sur un point de l'écran (x, y dans la zone de lecture) : ce point reste sous le doigt.
+function zoomTo(z, x, y) {
+  if (!vDoc) return;
+  const box = $("pages"); z = Math.max(1, Math.min(4, z));
+  if (x == null) { x = box.clientWidth / 2; y = box.clientHeight / 2; }
+  const fx = (box.scrollLeft + x) / Math.max(1, box.scrollWidth), fy = (box.scrollTop + y) / Math.max(1, box.scrollHeight);
+  vZoom = z; layout();
+  box.scrollLeft = fx * box.scrollWidth - x; box.scrollTop = fy * box.scrollHeight - y;
+}
+{
+  const box = $("pages"); let pinch = null, lastTap = 0, tapXY = null, moved = false;
+  const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  box.addEventListener("touchstart", e => {
+    moved = false;
+    if (e.touches.length === 2 && vDoc) {
+      const [a, b] = e.touches, r = box.getBoundingClientRect();
+      pinch = { d0: dist(a, b), x: (a.clientX + b.clientX) / 2 - r.left, y: (a.clientY + b.clientY) / 2 - r.top, s: 1 };
+      const w = $("pgw"); if (w) w.style.transformOrigin = `${box.scrollLeft + pinch.x}px ${box.scrollTop + pinch.y}px`;
+      e.preventDefault();
+    }
+  }, { passive: false });
+  box.addEventListener("touchmove", e => {
+    moved = true;
+    if (pinch && e.touches.length === 2) {
+      pinch.s = Math.max(1 / vZoom, Math.min(4 / vZoom, dist(e.touches[0], e.touches[1]) / pinch.d0));
+      const w = $("pgw"); if (w) w.style.transform = `scale(${pinch.s})`;
+      e.preventDefault();
+    }
+  }, { passive: false });
+  box.addEventListener("touchend", e => {
+    if (pinch && e.touches.length < 2) {
+      const w = $("pgw"); if (w) w.style.transform = "";
+      const p = pinch; pinch = null; if (Math.abs(p.s - 1) > 0.03) zoomTo(vZoom * p.s, p.x, p.y);
+      return;
+    }
+    // Double tape : zoom avant / retour
+    if (!moved && e.changedTouches.length === 1 && vDoc) {
+      const t = e.changedTouches[0], r = box.getBoundingClientRect(), x = t.clientX - r.left, y = t.clientY - r.top, now = Date.now();
+      if (now - lastTap < 320 && tapXY && Math.hypot(x - tapXY[0], y - tapXY[1]) < 40) { clearTimeout(box._tap); zoomTo(vZoom > 1.2 ? 1 : 2.5, x, y); lastTap = 0; }
+      else { lastTap = now; tapXY = [x, y]; box._touch = now; if (vStockOk()) { const cx = t.clientX, cy = t.clientY; clearTimeout(box._tap); box._tap = setTimeout(() => productTap(cx, cy), 330); } }
+    }
+  });
+  // Souris (ordinateur) : un clic sur un produit de la Mise en avant affiche son stock
+  box.addEventListener("click", e => { if (Date.now() - (box._touch || 0) > 800 && vStockOk()) productTap(e.clientX, e.clientY); });
+  // Pincement du pavé tactile sur ordinateur (Ctrl + molette)
+  let wz = null;
+  box.addEventListener("wheel", e => {
+    if (!e.ctrlKey || !vDoc) return;
+    e.preventDefault();
+    const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    wz = (wz || vZoom) * Math.exp(-e.deltaY * 0.01);
+    clearTimeout(box._wt); box._wt = setTimeout(() => { zoomTo(wz, x, y); wz = null; }, 120);
+  }, { passive: false });
+  // iPhone / iPad : empêche le zoom de toute la page pendant la lecture
+  for (const ev of ["gesturestart", "gesturechange"]) document.addEventListener(ev, e => { if (!$("viewer").classList.contains("hidden")) e.preventDefault(); }, { passive: false });
+}
+/* Cache des pages déjà affichées (images JPEG à la taille de l'écran) : une page vue une fois
+   s'affiche ensuite instantanément, sans repasser par le décodage du PDF. */
+const PAGE_CACHE = TEST ? "lidis-test-pages" : "lidis-pages", PAGE_MAX = 1200;
+const keyFor = (f, n, w) => `/_page/${f.id}/${f.md5 || ""}/${n}/${Math.round(w)}`;
+const pageKey = (n, w) => vFile ? keyFor(vFile, n, w) : "";
+async function pageFromCache(n, w) {
+  try { if (!self.caches || vZoom !== 1) return null; const c = await caches.open(PAGE_CACHE), r = await c.match(pageKey(n, w)); return r ? await r.blob() : null; } catch (e) { return null; }
+}
+let pageSaves = 0;
+function pageToCache(n, w, cv, key) {
+  if (!self.caches || (!key && vZoom !== 1)) return;
+  key = key || pageKey(n, w);
+  cv.toBlob(async b => {
+    try {
+      if (!b) return; const c = await caches.open(PAGE_CACHE);
+      await c.put(key, new Response(b, { headers: { "Content-Type": "image/jpeg" } }));
+      if (++pageSaves % 40 === 0) { const ks = await c.keys(); for (const k of ks.slice(0, Math.max(0, ks.length - PAGE_MAX))) await c.delete(k); }
+    } catch (e) {}
+  }, "image/jpeg", 0.85);
+}
+
+/* Rendu des pages, une à la fois, la plus proche du centre de l'écran d'abord :
+   1er passage rapide (résolution écran standard), puis passage net (écran haute densité). */
+const vWant = new Set(), vMiss = new Set(); let vBusy = false, vGen = 0;
+function schedule() {
+  if (vBusy || !vNum) return;
+  const box = $("pages"), mid = box.scrollTop + box.clientHeight / 2, list = pgs(), hd = (window.devicePixelRatio || 1) > 1.1;
+  let best = 0, bq = 0, bd = Infinity;
+  for (const n of vWant) {
+    const q = vRendered.get(n) || 0, target = hd ? 2 : 1; if (q >= target) continue;
+    if (!vDoc && vMiss.has(n)) continue; // pas en cache : attend le chargement du PDF
+    const el = list[n - 1]; if (!el) continue;
+    const d = Math.abs(el.offsetTop + el.offsetHeight / 2 - mid) + (q ? box.clientHeight : 0);
+    if (d < bd) { bd = d; best = n; bq = q + 1; }
+  }
+  if (best) drawPage(best, bq);
+}
+async function drawPage(n, q) {
+  const el = pgs()[n - 1]; if (!el) return;
+  vBusy = true; const gen = vGen;
+  try {
+    const w = el.clientWidth, hd = (window.devicePixelRatio || 1) > 1.1;
+    if (!vRendered.get(n)) {
+      const b = await pageFromCache(n, w);
+      if (b && gen === vGen && pgs()[n - 1] === el) {
+        const img = new Image(); img.src = URL.createObjectURL(b); img.alt = "";
+        try { await img.decode(); } catch (e) {}
+        if (gen === vGen && pgs()[n - 1] === el) {
+          el.style.height = Math.round(w * img.naturalHeight / img.naturalWidth) + "px";
+          el.innerHTML = ""; el.appendChild(img); vRendered.set(n, 2); setTimeout(() => URL.revokeObjectURL(img.src), 1000);
+          return;
+        }
+      }
+    }
+    if (!vDoc) { vMiss.add(n); return; }
+    const page = await vDoc.getPage(n), v0 = page.getViewport({ scale: 1 });
+    let sc = w / v0.width * (q === 2 ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+    const area = v0.width * v0.height * sc * sc; if (area > 6e6) sc *= Math.sqrt(6e6 / area); // limite mémoire au fort zoom
+    const v = page.getViewport({ scale: sc });
+    el.style.height = Math.round(w * v0.height / v0.width) + "px";
+    const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
+    await page.render({ canvasContext: cv.getContext("2d", { alpha: false }), viewport: v }).promise;
+    if (gen !== vGen || pgs()[n - 1] !== el) return; // la mise en page a changé (zoom) pendant le rendu
+    el.innerHTML = ""; el.appendChild(cv); vRendered.set(n, q);
+    if (q === 2 || !hd) pageToCache(n, w, cv);
+  } catch (e) {
+    if (gen === vGen) vRendered.set(n, 9); // page illisible : on n'insiste pas
+  } finally {
+    vBusy = false;
+    if (gen === vGen) trimPages();
+    setTimeout(schedule, 0);
+  }
+}
+// Tâches de fond après une mise à jour, dans l'ordre d'utilité, en pause pendant la lecture d'un document
+let bgRunning = false, bgAgain = false;
+async function background() {
+  if (bgRunning) { bgAgain = true; return; }
+  bgRunning = true;
+  try {
+    do {
+      bgAgain = false;
+      try { await makeThumbs(); render(); } catch (e) {}
+      if (!syncing) progress(null, stateText());
+      try { await prewarm(); } catch (e) {}
+      try { await prewarm(true); } catch (e) {}
+      try { await indexText(); textCache = null; } catch (e) {}
+    } while (bgAgain);
+  } finally { bgRunning = false; }
+}
+
+// Prépare en tâche de fond les premières pages de chaque document (hors fiches techniques) :
+// à l'ouverture, la couverture s'affiche aussitôt.
+async function prewarm(deep = false) {
+  if (!window.pdfjsLib || !self.caches) return;
+  if (deep) { // 2e passage : seulement s'il reste de la place dans la tablette
+    try { const e = await navigator.storage.estimate(); if (e.quota && e.quota - e.usage < 6e8) return; } catch (x) {}
+  }
+  const w = Math.min(window.innerWidth - 20, 1100), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const c = await caches.open(PAGE_CACHE);
+  const list = index.filter(f => shown(f) && f.cat !== "fiches" && f.mime === "application/pdf" && have.has(f.id)).sort((a, b) => ord(a) - ord(b) || stamp(b) - stamp(a));
+  // Pages préparées : d'abord les premières de chaque document, puis (2e passage) la Mise en avant et les offres
+  // en entier, et le début des catalogues et des books
+  const upTo = f => !deep ? (f.cat === "catalogues" || f.cat === "destockage" ? 4 : 2)
+    : f.cat === "destockage" ? 60 : f.cat === "offres" ? 8 : f.cat === "catalogues" ? 16 : 6;
+  for (const f of list) {
+    const info = pInfo()[f.id], max = Math.min(upTo(f), info && info.m === f.md5 ? info.n : upTo(f));
+    const pages = Array.from({ length: max }, (_, k) => k + 1);
+    if (info && info.m === f.md5 && (await Promise.all(pages.map(n => c.match(keyFor(f, n, w))))).every(Boolean)) continue;
+    await waitViewerClosed();
+    let doc;
+    try {
+      doc = await pdfFrom(await get("files", f.id), "bg");
+      const p1 = await doc.getPage(1), v1 = p1.getViewport({ scale: 1 });
+      savePInfo(f.id, f.md5, doc.numPages, v1.height / v1.width);
+      for (const n of pages.filter(n => n <= doc.numPages)) {
+        if (await c.match(keyFor(f, n, w))) continue;
+        await waitViewerClosed();
+        const page = await doc.getPage(n), v0 = page.getViewport({ scale: 1 });
+        let sc = w / v0.width * dpr; const area = v0.width * v0.height * sc * sc; if (area > 6e6) sc *= Math.sqrt(6e6 / area);
+        const v = page.getViewport({ scale: sc }), cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
+        await page.render({ canvasContext: cv.getContext("2d", { alpha: false }), viewport: v }).promise;
+        await new Promise(ok => { pageToCache(n, w, cv, keyFor(f, n, w)); setTimeout(ok, 50); });
+        page.cleanup();
+      }
+    } catch (e) {} finally { if (doc) doc.destroy(); }
+  }
+}
+
+// Libère la mémoire des pages éloignées (gros catalogues)
+function trimPages() {
+  const keep = vZoom > 1.5 ? 4 : 10;
+  if (vRendered.size <= keep) return;
+  const box = $("pages"), mid = box.scrollTop + box.clientHeight / 2, list = pgs();
+  const far = [...vRendered.keys()].filter(k => !vWant.has(k)).map(k => [k, list[k - 1]]).filter(x => x[1]).sort((a, b) => Math.abs(b[1].offsetTop - mid) - Math.abs(a[1].offsetTop - mid));
+  for (const [k, node] of far.slice(0, vRendered.size - keep)) { vRendered.delete(k); node.innerHTML = `<span class="n">${k}</span>`; }
+}
+function showPage() { if (vNum) $("vInfo").textContent = `p. ${vCur} / ${vNum}`; }
+let sp; $("pages").addEventListener("scroll", () => {
+  clearTimeout(sp); sp = setTimeout(() => {
+    if (!vNum || !vFile) return;
+    const box = $("pages"), y = box.scrollTop + box.clientHeight / 3; let n = 1;
+    for (const el of pgs()) { if (el.offsetTop <= y) n = +el.dataset.p || n; else break; }
+    if (n !== vCur) { vCur = n; showPage(); ls.set("last", JSON.stringify({ id: vFile.id, page: n })); }
+  }, 150);
+}, { passive: true });
+// Partager la page affichée (image), par e-mail ou messagerie, via le menu de partage de l'appareil
+// Sur tablette et téléphone : menu de partage de l'appareil (Gmail, Outlook, WhatsApp…).
+// Sur ordinateur : copier l'image (à coller dans un e-mail avec Ctrl+V / Cmd+V) ou la télécharger.
+const isDesktop = () => !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+async function renderShare(type) {
+  const n = vCur, name = title(vFile.name);
+  const page = await vDoc.getPage(n), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 1600 / v0.width });
+  const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height;
+  const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height);
+  await page.render({ canvasContext: cx, viewport: v }).promise;
+  const blob = await new Promise(r => cv.toBlob(r, type, 0.88));
+  return { n, name, blob, fname: `${name.replace(/[^\w\u00C0-\u017F -]+/g, "")} - page ${n}.${type === "image/png" ? "png" : "jpg"}` };
+}
+function download(blob, fname) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+const docFile = () => new File([vBlob], vFile.name.replace(/[^\w\u00C0-\u017F .-]+/g, "") || "catalogue.pdf", { type: vFile.mime });
+function shareMenu() {
+  const desk = isDesktop(), sz = vFile.size || (vBlob && vBlob.size) || 0, big = sz > 20 * 1048576;
+  $("mt").textContent = "Partager";
+  $("mBody").innerHTML = `<p><b>${esc(title(vFile.name))}</b></p>
+    <h3 class="shh">Tout le catalogue <small>(PDF · ${mb(sz)})</small></h3>
+    ${big ? `<p class="shwarn">Attention : ${mb(sz)}, c'est trop lourd pour la plupart des messageries (limite de 20 à 25 Mo). Le client risque de ne pas le recevoir : préférez l'envoi des pages utiles.</p>` : ""}
+    <div class="shopts"><button class="primary" id="shDoc">${desk ? "Télécharger le catalogue (PDF)" : "Envoyer le catalogue"}</button></div>
+    <h3 class="shh">Cette page seulement <small>(page ${vCur}, en image)</small></h3>
+    <div class="shopts">${desk ? `<button id="shCopy">Copier la page</button><button id="shDl">Télécharger la page</button>` : `<button id="shPage">Envoyer la page</button>`}</div>
+    ${desk ? `<p class="foot" style="margin:12px 0 0">Joignez le PDF ou l'image téléchargés à votre e-mail. Une page copiée se colle directement dans le message avec Ctrl + V (Cmd + V sur Mac).</p>` : ""}
+    <p id="shMsg" class="shmsg"></p>`;
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
+  $("ok").textContent = "Fermer";
+  $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  const msg = t => { $("shMsg").textContent = t; };
+  $("shDoc").onclick = async () => {
+    if (!vBlob) return msg("Document indisponible.");
+    const f = docFile();
+    if (desk) { download(vBlob, f.name); track("partage", vFile, "catalogue entier (téléchargement)"); return msg("Catalogue téléchargé : joignez-le à votre e-mail."); }
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: title(vFile.name), text: title(vFile.name) + " (LIDIS)" }); track("partage", vFile, "catalogue entier"); msg("Catalogue envoyé."); }
+      else { download(vBlob, f.name); track("partage", vFile, "catalogue entier (téléchargement)"); msg("Catalogue téléchargé : joignez-le à votre message."); }
+    } catch (e) { if (!e || e.name !== "AbortError") msg("Envoi impossible sur cet appareil."); }
+  };
+  if ($("shPage")) $("shPage").onclick = async () => {
+    msg("Préparation…");
+    try {
+      const r = await renderShare("image/jpeg"), f = new File([r.blob], r.fname, { type: "image/jpeg" });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: `${r.name} – page ${r.n}`, text: `${r.name} – page ${r.n} (LIDIS)` }); track("partage", vFile, "p. " + r.n); msg("Page envoyée."); }
+      else { download(r.blob, r.fname); track("partage", vFile, "p. " + r.n + " (téléchargement)"); msg("Page téléchargée."); }
+    } catch (e) { msg(e && e.name === "AbortError" ? "" : "Envoi impossible sur cet appareil."); }
+  };
+  if ($("shCopy")) $("shCopy").onclick = async () => {
+    msg("Préparation…");
+    try {
+      // Le presse-papiers accepte une promesse : la copie reste liée au clic pendant le rendu de la page.
+      const job = renderShare("image/png");
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": job.then(r => r.blob) })]);
+      track("partage", vFile, "p. " + vCur + " (copie)");
+      msg("Page copiée. Collez-la dans votre e-mail (Ctrl + V ou Cmd + V).");
+    } catch (e) { msg("Copie impossible dans ce navigateur : utilisez « Télécharger la page »."); }
+  };
+  if ($("shDl")) $("shDl").onclick = async () => {
+    msg("Préparation…");
+    try { const r = await renderShare("image/jpeg"); download(r.blob, r.fname); track("partage", vFile, "p. " + r.n + " (téléchargement)"); msg("Page téléchargée : joignez-la à votre e-mail."); }
+    catch (e) { msg("Téléchargement impossible."); }
+  };
+}
+/* Stock depuis la Mise en avant : toucher un produit affiche son stock ; le bouton « Stock » liste toute la page.
+   Les codes article sont lus dans le texte de la page (« … C/24 - 509072 DDM … »), puis retrouvés dans le stock (0509072). */
+const vStockOk = () => !!(stock && vFile && vFile.cat === "destockage" && !vFile.mime.startsWith("image/") && vDoc);
+const showVStock = () => $("vStock").classList.toggle("hidden", !(stock && vFile && vFile.cat === "destockage" && !vFile.mime.startsWith("image/")));
+let stockCodes = null;
+const knownCodes = () => { if (!stockCodes || stockCodes.at !== stock.at) { stockCodes = new Set(); stockCodes.at = stock.at; for (const k in stock.w) for (const a of stock.w[k]) stockCodes.add(a[0].replace(/^0+/, "")); } return stockCodes; };
+// Codes de la page n, avec leur position (fraction de la largeur / hauteur de la page), en cache pour le document ouvert
+const codeCache = new Map();
+async function pageCodePos(n) {
+  const key = vFile.id + "|" + n; if (codeCache.has(key)) return codeCache.get(key);
+  const pg = await vDoc.getPage(n), v = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent(), known = knownCodes(), out = [];
+  const items = tc.items.filter(i => i.str && i.str.trim());
+  // Un code peut être un morceau de texte à part, juste à droite d'un « - » sur la même ligne (l'ordre du texte n'est pas fiable)
+  const dash = items.filter(i => /-\s*$/.test(i.str));
+  const afterDash = it => dash.some(d => Math.abs(d.transform[5] - it.transform[5]) < 3 && Math.abs(d.transform[4] + (d.width || 0) - it.transform[4]) < 15);
+  items.forEach(it => {
+    let m = it.str.match(/(?:^|\s)-\s*0*(\d{3,7})(?!\d)/);
+    if (!m && afterDash(it)) m = it.str.match(/^\s*0*(\d{3,7})(?!\d)/);
+    if (!m || !known.has(m[1]) || out.some(o => o.c === m[1])) return;
+    const [x, y] = v.convertToViewportPoint(it.transform[4], it.transform[5]);
+    const w = (it.width || 0) / v.width;
+    out.push({ c: m[1], x: x / v.width + w / 2, y: y / v.height });
+  });
+  if (codeCache.size > 40) codeCache.clear();
+  codeCache.set(key, out); return out;
+}
+async function productTap(cx, cy) {
+  if (!vStockOk() || !$("ov").classList.contains("hidden")) return;
+  const el = document.elementFromPoint(cx, cy), pgEl = el && el.closest && el.closest(".pg"); if (!pgEl) return;
+  const r = pgEl.getBoundingClientRect(), fx = (cx - r.left) / r.width, fy = (cy - r.top) / r.height, n = +pgEl.dataset.p;
+  try {
+    const codes = await pageCodePos(n); if (!codes.length) return;
+    // Le code est imprimé sous ou à côté de la photo : on prend le plus proche, en comptant moins l'écart vertical
+    let best = null, bd = Infinity;
+    for (const o of codes) { const d = Math.hypot((o.x - fx) * 1.4, (o.y - fy) * 0.8); if (d < bd) { bd = d; best = o; } }
+    if (!best || bd > 0.3) return;
+    showStockModal([best.c], n, true);
+    track("stock", vFile, "p. " + n + " · " + best.c);
+  } catch (e) { reportError("Stock produit", e); }
+}
+async function pageStock() {
+  if (!vStockOk()) return;
+  const n = vCur, codes = (await pageCodePos(n)).map(o => o.c);
+  showStockModal(codes, n, false);
+  track("stock", vFile, "p. " + n);
+}
+function showStockModal(codes, n, one) {
+  const draw = () => {
+    const wh = ls.get("wh"), list = wh ? stock.w[wh] || [] : [], t0 = today0();
+    const byCode = new Map(list.map(a => [a[0].replace(/^0+/, ""), a]));
+    const rows = !wh ? '<p class="foot" style="margin:8px 0">Choisissez votre entrepôt.</p>' : codes.map(c => {
+      const a = byCode.get(c);
+      if (!a) return `<div class="sr"><div class="sl"><b>Code ${esc(c)}</b><small>Pas référencé dans cet entrepôt</small></div></div>`;
+      // Mise en avant : seulement le lot à la DDM la plus courte, jamais le stock total (demande de Jean-Marie)
+      const { total, first } = stockOf(a);
+      if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
+      const d = first ? Math.round((first[0] - t0) / DAY) : null;
+      const right = first
+        ? `<b class="sq">${fmtQ(first[1])}</b><small>unités à cette DDM</small><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>`
+        : `<span class="ddm none">DDM non renseignée</span>`;
+      return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
+    }).join("");
+    $("mBody").innerHTML = `<div class="seg" id="pWh" role="group" aria-label="Entrepôt">${WH.map(([k, nm]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${nm}</button>`).join("")}</div>
+      <p class="sinfo">${wh ? stockInfo() : ""}</p>
+      <div class="pst">${codes.length ? rows : '<p class="foot" style="margin:8px 0">Aucun code article trouvé sur cette page.</p>'}</div>
+      ${one ? '<button id="pAll" style="width:100%;margin-top:4px">Voir tous les produits de la page</button>' : ""}`;
+    $("pWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); draw(); };
+    if (one) $("pAll").onclick = async () => { codes = (await pageCodePos(n)).map(o => o.c); one = false; $("mt").textContent = `Stock · page ${n}`; draw(); };
+  };
+  $("mt").textContent = one ? "Stock du produit" : `Stock · page ${n}`; draw();
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
+  $("ok").textContent = "Fermer";
+  $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+}
+$("vStock").onclick = () => pageStock().catch(e => reportError("Stock page", e));
+$("vShare").onclick = () => { if (vDoc && vFile) shareMenu(); };
+function closeViewer() {
+  $("viewer").classList.add("hidden"); document.body.style.overflow = "";
+  if (vObs) vObs.disconnect(); vWant.clear(); vGen++; if (vDoc) vDoc.destroy(); vDoc = null; vNum = 0; $("pages").innerHTML = "";
+  if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
+  vFile = null; vBlob = null; render();
+}
+// Bouton retour Android : ferme le document au lieu de quitter l'app
+$("vClose").onclick = () => { if (history.state && history.state.v === 1) history.back(); else closeViewer(); };
+addEventListener("popstate", () => { if (!$("viewer").classList.contains("hidden")) closeViewer(); });
+$("zIn").onclick = () => zoomTo(vZoom + 0.5);
+$("zOut").onclick = () => zoomTo(vZoom - 0.5);
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (vNum) layout(); }, 250); });
+addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("viewer").classList.contains("hidden")) closeViewer(); else if (!$("ov").classList.contains("hidden")) closeNews(); } });
+history.replaceState({ v: 0 }, "");
+function alert2(t) { $("mt").textContent = "Information"; $("mBody").innerHTML = `<p>${esc(t)}</p>`; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; }; }
+
+/* ---------- suivi d'utilisation (nominatif, annoncé aux commerciaux) ---------- */
+// Les actions sont gardées dans la tablette, puis envoyées au script Google « Suivi appli »
+// à chaque mise à jour. Le script vérifie l'identité avec le jeton Google de la session.
+const device = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone/iPad" : /Android/.test(navigator.userAgent) ? (/Mobile/.test(navigator.userAgent) ? "Android téléphone" : "Android tablette") : "Ordinateur";
+function track(type, f, extra) {
+  if (!C.trackUrl || TEST) return; // la version de test ne compte pas dans le suivi
+  let q = []; try { q = JSON.parse(ls.get("evq") || "[]"); } catch (e) {}
+  q.push({ t: Date.now(), type, doc: f ? title(f.name) + (extra ? " · " + extra : "") : (extra || ""), cat: f ? lab(f) : "" });
+  ls.set("evq", JSON.stringify(q.slice(-1500)));
+}
+let flushing = false;
+async function flushTrack() {
+  if (flushing) return; flushing = true;
+  try { await flushTrack_(); } finally { flushing = false; }
+}
+async function flushTrack_() {
+  if (!C.trackUrl || !token || tokenExp < Date.now() + 30000 || !navigator.onLine) return;
+  let q = []; try { q = JSON.parse(ls.get("evq") || "[]"); } catch (e) {}
+  if (!q.length) return;
+  try {
+    const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, device, events: q }) });
+    const j = await r.json();
+    if (j && j.ok) { let now = []; try { now = JSON.parse(ls.get("evq") || "[]"); } catch (e) {} ls.set("evq", JSON.stringify(now.slice(q.length))); }
+  } catch (e) {}
+}
+
+
+/* ---------- Secours par le script de suivi ----------
+   Le partage par groupe Google n'ouvre pas toujours l'accès aux fichiers du dossier d'administration.
+   Le script de suivi, qui tourne avec les droits du propriétaire, les fournit alors à l'app. */
+async function viaScript(action, extra = {}) {
+  if (!C.trackUrl) throw new Error("script de suivi absent");
+  const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action, ...extra }) });
+  const j = await r.json();
+  if (!j || !j.ok) throw new Error("script : " + ((j && j.error) || "réponse invalide"));
+  return j;
+}
+async function adminBlob(f, onChunk) {
+  try { return await api("/files/" + f.id + "?alt=media&supportsAllDrives=true", "blob", onChunk); }
+  catch (e) {
+    if (/Session expirée/.test(e.message || "")) throw e;
+    const j = await viaScript("fichier", { id: f.id });
+    if (!j.b64) throw new Error("script de suivi à mettre à jour");
+    const bin = atob(j.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return new Blob([u], { type: j.mime || f.mimeType || "application/octet-stream" });
+  }
+}
+
+/* ---------- Stock & DDM (extraction ERP déposée chaque nuit dans le dossier d'administration) ---------- */
+// Seuls les entrepôts ci-dessous sont gardés. Le PRMP, la valeur et les emplacements ne sont jamais stockés dans la tablette.
+const WH = [["1", "Hautefort"], ["3", "Bordeaux"], ["6", "Montauban"]];
+let stock = null, stockHay = {};
+function splitSemi(line) {
+  const out = []; let cell = "", q = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) { if (c === '"') { if (line[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true; else if (c === ";") { out.push(cell); cell = ""; } else cell += c;
+  }
+  out.push(cell); return out;
+}
+function parseStock(text, name, modified) {
+  const lines = text.split(/\r?\n/);
+  const head = splitSemi(lines[0] || "").map(h => nrm(h).trim());
+  const col = re => head.findIndex(h => re.test(h));
+  const cW = col(/^num entrepot/), cA = col(/^article$/), cD = col(/^designation/), cC = col(/^cdt/), cS = col(/^stock$/), cL = col(/^date limite/);
+  if ([cW, cA, cD, cS].some(x => x < 0)) throw new Error("colonnes du fichier de stock non reconnues");
+  const keep = new Set(WH.map(w => w[0])), w = {};
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i]) continue;
+    const r = splitSemi(lines[i]), wh = (r[cW] || "").trim();
+    if (!keep.has(wh)) continue;
+    const des = (r[cD] || "").trim(), code = (r[cA] || "").trim();
+    if (!code || des.startsWith("/")) continue; // articles « / » (PLV, hors catalogue) non affichés
+    const q = parseFloat(String(r[cS] || "0").replace(/\s/g, "").replace(",", ".")) || 0;
+    const m = cL >= 0 && String(r[cL] || "").match(/^(\d{2})\/(\d{2})\/(\d{2,4})/);
+    const t = m ? new Date(+(m[3].length === 2 ? "20" + m[3] : m[3]), m[2] - 1, +m[1]).getTime() : 0;
+    const map = w[wh] || (w[wh] = new Map());
+    let a = map.get(code); if (!a) map.set(code, a = [code, des, (r[cC] || "").trim(), []]);
+    if (q > 0) { const l = a[3].find(x => x[0] === t); if (l) l[1] += q; else a[3].push([t, q]); }
+  }
+  const sm = String(name).match(/(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})/);
+  const at = sm ? new Date(+sm[1], sm[2] - 1, +sm[3], +sm[4], +sm[5]).getTime() : Date.parse(modified) || Date.now();
+  const out = { at, name, w: {} };
+  for (const [k, map] of Object.entries(w)) out.w[k] = [...map.values()].sort((a, b) => a[1].localeCompare(b[1], "fr"));
+  return out;
+}
+async function loadStock(f) {
+  const key = f.id + "|" + (f.md5Checksum || f.modifiedTime);
+  if (stock && ls.get("stockKey") === key) return;
+  progress(0.03, "Récupération du stock…");
+  const buf = await (await adminBlob(f)).arrayBuffer();
+  let text; try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) { text = new TextDecoder("windows-1252").decode(buf); }
+  stock = parseStock(text, f.name, f.modifiedTime); stockHay = {};
+  await put("meta", "stock", stock); ls.set("stockKey", key);
+}
+// Lots encore valables (DDM non dépassée), stock total et DDM la plus courte
+const today0 = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
+function stockOf(a) {
+  const t0 = today0(), lots = a[3].filter(l => !l[0] || l[0] >= t0).sort((x, y) => (x[0] || Infinity) - (y[0] || Infinity));
+  const total = lots.reduce((s, l) => s + l[1], 0), first = lots.find(l => l[0]);
+  return { lots, total, first };
+}
+const fmtQ = q => (Math.round(q * 100) / 100).toLocaleString("fr-FR");
+const fmtD = t => new Date(t).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+function stockInfo() {
+  const wh = ls.get("wh"), name = (WH.find(w => w[0] === wh) || [])[1] || "";
+  if (!stock) return "Le stock n'est pas encore disponible : il arrive avec la mise à jour quotidienne.";
+  const d = new Date(stock.at), age = Date.now() - stock.at;
+  const txt = `Stock ${name ? name + " " : ""}au ${d.toLocaleDateString("fr-FR")} à ${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}. Les DDM dépassées ne sont pas comptées.`;
+  const f = fraicheur(stock.at);
+  if (f.perime) return `<span class="warn">${esc(txt)} Un stock plus récent devrait être disponible : faites une mise à jour dès que vous avez du réseau.</span>`;
+  if (f.pause) return esc(txt) + `<br><span class="note">Pas de nouveau stock le week-end ni les jours fériés : celui-ci reste valable jusqu'à l'export de ${f.jour} soir.</span>`;
+  return esc(txt);
+}
+/* Le stock est exporté les soirs de jours ouvrés (lundi-vendredi hors fériés). Le stock d'un jour reste valable
+   jusqu'à l'export du jour ouvré suivant (lundi soir pour celui du vendredi). Alerte le lendemain de cet export, à midi. */
+function paques(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114; return new Date(y, Math.floor(n / 31) - 1, (n % 31) + 1);
+}
+const feries = {};
+function ferie(d) {
+  const y = d.getFullYear();
+  if (!feries[y]) {
+    const p = paques(y), j = x => (x.getMonth() + 1) + "-" + x.getDate(), plus = n => { const x = new Date(p); x.setDate(x.getDate() + n); return j(x); };
+    feries[y] = new Set(["1-1", "5-1", "5-8", "7-14", "8-15", "11-1", "11-11", "12-25", plus(1), plus(39), plus(50)]);
+  }
+  return feries[y].has((d.getMonth() + 1) + "-" + d.getDate());
+}
+const ouvre = d => d.getDay() > 0 && d.getDay() < 6 && !ferie(d);
+function fraicheur(at, now = Date.now()) {
+  const jour = t => { const x = new Date(t - 6 * 3600e3); x.setHours(0, 0, 0, 0); return x; }; // un export après minuit compte pour la veille
+  const next = jour(at); do next.setDate(next.getDate() + 1); while (!ouvre(next));
+  const alerte = new Date(next); alerte.setDate(alerte.getDate() + 1); alerte.setHours(12, 0, 0, 0);
+  const finNext = new Date(next); finNext.setHours(23, 59, 0, 0);
+  const auj = jour(now), suite = new Date(jour(at)); suite.setDate(suite.getDate() + 1);
+  const pause = now <= finNext.getTime() && next.getTime() - suite.getTime() > 0 && auj.getTime() >= suite.getTime(); // un week-end ou un férié sépare ce stock du prochain, et on y est
+  return { perime: now > alerte.getTime(), pause, jour: next.toLocaleDateString("fr-FR", { weekday: "long" }) };
+}
+function renderStock() {
+  const wh = ls.get("wh");
+  $("sWh").innerHTML = WH.map(([k, n]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${n}</button>`).join("");
+  $("sInfo").innerHTML = wh ? stockInfo() : "Choisissez d'abord votre entrepôt.";
+  $("sq").disabled = !wh || !stock;
+  const res = $("sRes");
+  if (!wh || !stock) { res.innerHTML = ""; return; }
+  const list = stock.w[wh] || [];
+  const words = nrm($("sq").value).trim().split(" ").filter(Boolean);
+  if (!words.length || words.join("").length < 2) { res.innerHTML = pushList(list) + `<p class="foot">Tapez un code article ou une partie de la désignation (au moins 2 caractères). ${list.length.toLocaleString("fr-FR")} articles dans cet entrepôt.</p>`; return; }
+  const hay = stockHay[wh] || (stockHay[wh] = list.map(a => nrm(a[0] + " " + a[1])));
+  const q = words.join(" "), hits = [];
+  for (let i = 0; i < list.length; i++) if (words.every(w => hay[i].includes(w))) hits.push(list[i]);
+  hits.sort((a, b) => (a[0] === q ? 0 : a[0].replace(/^0+/, "") === q ? 0 : 1) - (b[0] === q ? 0 : b[0].replace(/^0+/, "") === q ? 0 : 1));
+  const MAX = 80, t0 = today0();
+  res.innerHTML = (hits.length ? "" : '<p class="foot">Aucun article trouvé.</p>') + hits.slice(0, MAX).map(a => {
+    const { lots, total, first } = stockOf(a);
+    const days = first ? Math.round((first[0] - t0) / DAY) : null;
+    const right = total > 0
+      ? `<b class="sq">${fmtQ(total)}</b><small>unités</small>${first ? `<span class="ddm${days <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>` : `<span class="ddm none">DDM non renseignée</span>`}`
+      : `<span class="rupt">Rupture</span>`;
+    return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
+  }).join("") + (hits.length > MAX ? `<p class="foot">${hits.length} articles trouvés, ${MAX} affichés : précisez la recherche.</p>` : "");
+}
+/* « DDM courtes à pousser » : articles en stock dont un lot arrive à DDM dans l'horizon choisi (15 ou 30 jours).
+   Affiché quand la recherche est vide. Une ligne par DDM : seulement les unités de cette DDM, jamais le stock total. */
+const HZ = [15, 30];
+const horizon = () => HZ.includes(+ls.get("hz")) ? +ls.get("hz") : 30;
+function pushItems(list, hz) {
+  const t0 = today0(), lim = t0 + hz * DAY, out = [];
+  for (const a of list) {
+    for (const l of stockOf(a).lots) if (l[0] && l[0] <= lim) out.push({ a, ddm: l[0], q: l[1] }); // une ligne par DDM, avec le stock de cette DDM seulement
+  }
+  return out.sort((x, y) => x.ddm - y.ddm || y.q - x.q);
+}
+function pushList(list) {
+  const hz = horizon(), items = pushItems(list, hz), t0 = today0();
+  const chips = HZ.map(h => `<button data-hz="${h}" aria-pressed="${h === hz}">${h} jours</button>`).join("");
+  const head = `<div class="push"><div class="phead"><b>DDM courtes à pousser</b><span>${items.length ? items.length + " lot" + (items.length > 1 ? "s" : "") : "Aucun lot"}</span></div>
+    <div class="seg hz" id="sHz" role="group" aria-label="Horizon de DDM">${chips}</div>`;
+  if (!items.length) return head + `<p class="pnone">Rien à pousser : aucun lot n'arrive à DDM dans les ${hz} prochains jours.</p></div>`;
+  return head + items.map(({ a, ddm, q }) => {
+    const d = Math.round((ddm - t0) / DAY), when = d <= 0 ? "aujourd'hui" : d === 1 ? "demain" : `dans ${d} j`;
+    return `<div class="sr pr${d <= 7 ? " urg" : ""}"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div>
+      <div class="sv"><b class="sq">${fmtQ(q)}</b><small>unités à cette DDM</small><span class="ddm soon">DDM ${fmtD(ddm)} · ${when}</span></div></div>`;
+  }).join("") + "</div>";
+}
+function openStock() {
+  $("stockv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ s: 1 }, "");
+  renderStock(); track("stock", null, (WH.find(w => w[0] === ls.get("wh")) || [, ""])[1]);
+  if (ls.get("wh") && stock) setTimeout(() => $("sq").focus({ preventScroll: true }), 50);
+}
+function closeStock() { $("stockv").classList.add("hidden"); document.body.style.overflow = ""; }
+$("stockBtn").onclick = openStock;
+$("sClose").onclick = () => history.back();
+$("sWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); renderStock(); $("sq").focus({ preventScroll: true }); };
+$("sRes").onclick = e => { const b = e.target.closest("[data-hz]"); if (!b) return; ls.set("hz", b.dataset.hz); renderStock(); };
+let sT; $("sq").oninput = () => { clearTimeout(sT); sT = setTimeout(renderStock, 150); };
+addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden")) closeStock(); });
+const showStockBtn = () => { $("stockBtn").classList.toggle("hidden", !stock); if (typeof showVStock === "function") showVStock(); };
+
+/* ---------- l'app peut-elle s'ouvrir sans réseau ? (affiché en bas de l'écran) ---------- */
+let offlineReady = null;
+async function checkOffline() {
+  try {
+    if (!("serviceWorker" in navigator) || !self.caches) { offlineReady = false; return; }
+    for (let i = 0; i < 20; i++) {
+      const ok = !!navigator.serviceWorker.controller && !!(await caches.match("index.html", { ignoreSearch: true })) && !!(await caches.match("vendor/pdf.worker.min.js"));
+      if (ok !== offlineReady) { offlineReady = ok; offBadge(); try { render(); } catch (e) {} }
+      if (ok) return;
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  } catch (e) {}
+}
+navigator.serviceWorker && navigator.serviceWorker.addEventListener("controllerchange", () => checkOffline());
+// Pastille dans la barre du haut : verte quand l'app s'ouvre sans réseau, jaune tant qu'elle s'y prépare
+// Verte seulement quand l'app s'ouvre sans réseau ET que tous les documents sont dans la tablette.
+function offState() {
+  if (offlineReady === null) return null;
+  if (!offlineReady) return "prep";
+  if (syncing) return "dl";
+  const missing = index.filter(f => shown(f) && !have.has(f.id)).length;
+  if (!ls.get("lastSync") || missing) return "miss";
+  return "ok";
+}
+function offBadge() {
+  const b = $("offBadge"), s = offState(); if (!b || !s) return;
+  const L = { ok: ["✓", "Hors ligne OK"], prep: ["⏳", "Hors ligne en préparation"], dl: ["⏳", "Téléchargement en cours"], miss: ["⚠", "Documents incomplets"] }[s];
+  b.classList.remove("hidden"); b.classList.toggle("ok", s === "ok"); b.classList.toggle("wait", s !== "ok");
+  b.innerHTML = L[0] + '<span class="bl"> ' + L[1] + "</span>"; b.setAttribute("aria-label", L[1]);
+}
+$("offBadge").onclick = () => {
+  const s = offState(), missing = index.filter(f => shown(f) && !have.has(f.id)).length;
+  alert2({
+    ok: "L'app et tous vos documents sont dans la tablette : vous pouvez l'utiliser chez vos clients, même en mode avion.",
+    prep: "L'app se prépare pour fonctionner sans réseau. Gardez la connexion (Wi-Fi de préférence) jusqu'à ce que la pastille devienne verte, puis fermez et rouvrez l'app.",
+    dl: "Les documents se téléchargent. Gardez l'app ouverte, en Wi-Fi, jusqu'à ce que la pastille devienne verte.",
+    miss: `${missing} document(s) ne sont pas encore dans la tablette. Touchez « Mettre à jour » en Wi-Fi et attendez la pastille verte.`
+  }[s] || "");
+};
+
+/* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
+const APPV = "v1.50";
+const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
+  return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
+const errSeen = new Set();
+function reportError(where, e) {
+  const msg = String((e && (e.message || e.reason && e.reason.message)) || e || "erreur").slice(0, 120);
+  const key = where + "|" + msg; if (errSeen.has(key) || errSeen.size > 20) return; errSeen.add(key);
+  track("erreur", null, `${where} : ${msg} (${sysInfo}, ${APPV})`);
+}
+window.addEventListener("error", e => { if (e.message) reportError("App", e.message + (e.filename ? " @" + e.filename.split("/").pop() + ":" + e.lineno : "")); });
+window.addEventListener("unhandledrejection", e => reportError("App", e.reason));
+
+/* ---------- déconnexion : rend la tablette à zéro (changement d'utilisateur, remise à plat) ---------- */
+function wipeDb() {
+  return new Promise(ok => {
+    try { if (idb) idb.close(); } catch (e) {}
+    try { const r = indexedDB.deleteDatabase(DB_NAME); r.onsuccess = r.onerror = r.onblocked = () => ok(); } catch (e) { ok(); }
+    setTimeout(ok, 4000);
+  });
+}
+async function logout() {
+  const b = $("doOut"); if (b) { b.disabled = true; b.textContent = "Déconnexion…"; }
+  track("déconnexion");
+  try { await flushTrack(); } catch (e) {}
+  try { if (token && window.google && google.accounts && google.accounts.oauth2) google.accounts.oauth2.revoke(token, () => {}); } catch (e) {}
+  token = null; tokenExp = 0;
+  // n'efface que les données de cette version (la vraie app et la version de test ne se touchent pas)
+  for (const st of [sessionStorage, localStorage]) {
+    try { for (const k of Object.keys(st)) if (k.startsWith("test:") === TEST) st.removeItem(k); } catch (e) {}
+  }
+  try { await caches.delete(PAGE_CACHE); } catch (e) {}
+  await wipeDb();
+  location.replace(location.pathname);
+}
+function askLogout() {
+  const off = !navigator.onLine;
+  $("mt").textContent = "Se déconnecter ?";
+  $("mBody").innerHTML = `<p>Tous les catalogues et documents enregistrés sur cette tablette seront supprimés.</p>
+    <p>Pour vous reconnecter, il faudra du réseau (Wi-Fi de préférence) et retélécharger l'ensemble des documents.</p>
+    ${off ? '<p><strong>Vous êtes actuellement sans réseau : vous ne pourrez pas vous reconnecter tout de suite.</strong></p>' : ""}
+    <div class="mrow"><button id="noOut">Annuler</button><button class="danger" id="doOut">Se déconnecter</button></div>`;
+  $("ok").classList.add("hidden");
+  $("ov").classList.remove("hidden");
+  const close = () => { $("ov").classList.add("hidden"); $("ok").classList.remove("hidden"); $("mt").textContent = "Quoi de neuf"; };
+  $("noOut").onclick = close;
+  $("doOut").onclick = logout;
+  $("noOut").focus({ preventScroll: true });
+}
+$("logoutBtn").onclick = askLogout;
+
+/* ---------- démarrage ---------- */
+function showHello() { document.body.classList.add("onboard"); $("hello").classList.remove("hidden"); }
+function showMain() { document.body.classList.remove("onboard"); $("hello").classList.add("hidden"); $("main").classList.remove("hidden"); $("syncBtn").classList.remove("hidden"); }
+function checkPrompt() {
+  const last = +ls.get("lastSync") || 0;
+  const due = Date.now() - last > C.syncEveryHours * 3600e3;
+  if (!due || !navigator.onLine || syncing || !index.length) return;
+  if (token && tokenExp > Date.now() + 60000) { sync(); return; }
+  $("promptTx").textContent = "Mise à jour quotidienne : touchez pour récupérer les derniers catalogues (en Wi-Fi de préférence).";
+  $("prompt").classList.remove("hidden");
+}
+/* conditions d'utilisation, à accepter avant la première connexion */
+const CGU = `<div class="cgutxt">
+<h3>Usage professionnel</h3><p>L'app est réservée aux collaborateurs de LIDIS, pour leur activité commerciale. Elle s'utilise avec votre compte Google @lidis.fr.</p>
+<h3>Confidentialité des documents</h3><p>Les catalogues, books, offres et fiches techniques sont des documents internes. Ils ne doivent pas être transmis en dehors de LIDIS, sauf les pages partagées à un client avec le bouton « Partager », dans le cadre de votre activité.</p>
+<h3>Suivi d'utilisation</h3><p>Pour suivre l'adoption de l'outil, l'app enregistre avec votre adresse e-mail : les ouvertures de l'app, les mises à jour, les documents consultés, les pages partagées et le type d'appareil. Ces informations sont consultables uniquement par la direction commerciale et conservées 12 mois au plus.</p>
+</div>`;
+const cguOk = () => !!ls.get("cguAccepted");
+$("cgu").checked = cguOk(); $("loginBtn").disabled = !cguOk();
+// Le navigateur peut recocher la case tout seul en revenant sur la page : on suit l'état réel de la case.
+addEventListener("pageshow", () => { if (!syncing) $("loginBtn").disabled = !$("cgu").checked; });
+$("cgu").onchange = () => {
+  $("loginBtn").disabled = !$("cgu").checked;
+  if ($("cgu").checked) { ls.set("cguAccepted", new Date().toISOString()); track("conditions acceptées"); } else ls.set("cguAccepted", "");
+};
+$("cguLink").onclick = e => {
+  e.preventDefault(); $("mt").textContent = "Conditions d'utilisation"; $("mBody").innerHTML = CGU; $("ov").dataset.key = ls.get("seenMsg") || "";
+  $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
+  $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; };
+};
+$("syncBtn").onclick = sync; $("loginBtn").onclick = () => { if ($("cgu").checked) { if (!cguOk()) ls.set("cguAccepted", new Date().toISOString()); sync(); } }; $("promptBtn").onclick = sync;
+$("promptLater").onclick = () => $("prompt").classList.add("hidden");
+addEventListener("online", () => { $("state").textContent = stateText(); checkPrompt(); });
+addEventListener("offline", () => { $("state").textContent = stateText(); });
+
+if (TEST) {
+  document.title = "TEST – " + document.title;
+  const b = document.createElement("div"); b.id = "testBand";
+  b.textContent = "VERSION DE TEST " + APPV + " · ne pas utiliser chez les clients";
+  b.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#d62828;color:#fff;font:700 13px/1.2 Montserrat,sans-serif;text-align:center;padding:5px 8px;pointer-events:none;opacity:.92";
+  document.body.appendChild(b); document.body.style.paddingBottom = "28px";
+}
+(async () => {
+  if ("serviceWorker" in navigator) {
+    // Nouvelle version publiée : l'app se recharge seule (hors lecture d'un document), et vérifie à chaque retour au premier plan
+    const hadCtl = !!navigator.serviceWorker.controller; let reloaded = false;
+    const reloadSoon = () => { if (reloaded || !hadCtl) return; if (!$("viewer").classList.contains("hidden") || !$("stockv").classList.contains("hidden")) return setTimeout(reloadSoon, 5000); reloaded = true; location.reload(); };
+    navigator.serviceWorker.addEventListener("controllerchange", reloadSoon);
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
+      reg.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
+    }).catch(() => {});
+  }
+  checkOffline();
+  try { await openDb(); } catch (e) { showHello(); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
+  index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
+  stock = (await get("meta", "stock")) || null; showStockBtn();
+  have = new Set(await keys("files")); await loadThumbs();
+  $("state").textContent = stateText();
+  if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "App non configurée : l'ID client Google manque."; return; }
+  showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack();
+  setTimeout(background, 4000); // reprend les tâches de fond interrompues (aperçus, premières pages, index)
+})();
+})();

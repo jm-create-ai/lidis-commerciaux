@@ -7,13 +7,18 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const API = "https://www.googleapis.com/drive/v3";
 const SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 const DAY = 864e5;
-const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+// Version de test (adresse …/test/) : mêmes fichiers, mais données rangées à part pour ne jamais toucher à la vraie app.
+const TEST = /\/test\//.test(location.pathname);
+const LSP = TEST ? "test:" : "";
+const ls = { get(k) { try { return localStorage.getItem(LSP + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(LSP + k, v); } catch (e) {} } };
+const DB_NAME = TEST ? "lidis-test" : "lidis";
+const SS = { get: k => sessionStorage.getItem(LSP + k), set: (k, v) => sessionStorage.setItem(LSP + k, v), del: k => sessionStorage.removeItem(LSP + k) };
 
 /* ---------- stockage local (IndexedDB) ---------- */
 let idb;
 function openDb() {
   return new Promise((ok, ko) => {
-    const r = indexedDB.open("lidis", 2);
+    const r = indexedDB.open(DB_NAME, 2);
     r.onupgradeneeded = () => { const d = r.result; for (const n of ["files", "thumbs", "meta", "text"]) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); };
     r.onsuccess = () => ok(idb = r.result); r.onerror = () => ko(r.error);
   });
@@ -68,7 +73,7 @@ const fmtDay = t => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", mo
 
 /* ---------- connexion Google ---------- */
 let token = null, tokenExp = 0, gisReady = null;
-try { const t = JSON.parse(sessionStorage.getItem("tok") || "null"); if (t && t.exp > Date.now() + 60000) { token = t.v; tokenExp = t.exp; } } catch (e) {}
+try { const t = JSON.parse(SS.get("tok") || "null"); if (t && t.exp > Date.now() + 60000) { token = t.v; tokenExp = t.exp; } } catch (e) {}
 function loadGis() {
   return gisReady ||= new Promise((ok, ko) => {
     const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client"; s.async = true;
@@ -86,7 +91,7 @@ async function getToken() {
       callback: r => {
         if (r.error) return ko(new Error("Connexion refusée (" + r.error + ")."));
         token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000;
-        try { sessionStorage.setItem("tok", JSON.stringify({ v: token, exp: tokenExp })); } catch (e) {}
+        try { SS.set("tok", JSON.stringify({ v: token, exp: tokenExp })); } catch (e) {}
         ok(token);
       },
       error_callback: e => ko(new Error(e && e.type === "popup_closed" ? "Connexion annulée." : "Connexion impossible."))
@@ -96,7 +101,7 @@ async function getToken() {
 }
 async function api(path, as = "json", onChunk) {
   const r = await fetch(path.startsWith("http") ? path : API + path, { headers: { Authorization: "Bearer " + token } });
-  if (r.status === 401) { token = null; sessionStorage.removeItem("tok"); throw new Error("Session expirée : touchez Mettre à jour."); }
+  if (r.status === 401) { token = null; SS.del("tok"); throw new Error("Session expirée : touchez Mettre à jour."); }
   if (!r.ok) throw new Error("Drive a répondu " + r.status);
   if (as === "json") return r.json();
   if (as === "text") return r.text();
@@ -433,7 +438,7 @@ function render() {
   $("shelves").innerHTML = top + body + none + '<div id="textHits"></div>';
   if (nq.length >= 3) { $("textHits").innerHTML = '<p class="foot">Recherche dans le contenu…</p>'; searchText(q); }
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
-  $("who").textContent = (ls.get("email") ? "Connecté : " + ls.get("email") + " · " : "") + "Version " + APPV + (offlineReady === null ? "" : offlineReady ? " · Hors ligne : prêt ✓" : " · Hors ligne : pas encore prêt") + " ·";
+  $("who").textContent = (ls.get("email") ? "Connecté : " + ls.get("email") + " · " : "") + "Version " + APPV + (TEST ? " TEST" : "") + (offlineReady === null ? "" : offlineReady ? " · Hors ligne : prêt ✓" : " · Hors ligne : pas encore prêt") + " ·";
   const st = stock ? `Stock du ${new Date(stock.at).toLocaleDateString("fr-FR")} (${Object.values(stock.w).reduce((n, l) => n + l.length, 0).toLocaleString("fr-FR")} lignes).` : (ls.get("stockState") || "");
   $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""} ${st} ${ls.get("adminState") || ""}`;
   offBadge();
@@ -594,7 +599,7 @@ function zoomTo(z, x, y) {
 }
 /* Cache des pages déjà affichées (images JPEG à la taille de l'écran) : une page vue une fois
    s'affiche ensuite instantanément, sans repasser par le décodage du PDF. */
-const PAGE_CACHE = "lidis-pages", PAGE_MAX = 1200;
+const PAGE_CACHE = TEST ? "lidis-test-pages" : "lidis-pages", PAGE_MAX = 1200;
 const keyFor = (f, n, w) => `/_page/${f.id}/${f.md5 || ""}/${n}/${Math.round(w)}`;
 const pageKey = (n, w) => vFile ? keyFor(vFile, n, w) : "";
 async function pageFromCache(n, w) {
@@ -897,7 +902,7 @@ function alert2(t) { $("mt").textContent = "Information"; $("mBody").innerHTML =
 // à chaque mise à jour. Le script vérifie l'identité avec le jeton Google de la session.
 const device = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone/iPad" : /Android/.test(navigator.userAgent) ? (/Mobile/.test(navigator.userAgent) ? "Android téléphone" : "Android tablette") : "Ordinateur";
 function track(type, f, extra) {
-  if (!C.trackUrl) return;
+  if (!C.trackUrl || TEST) return; // la version de test ne compte pas dans le suivi
   let q = []; try { q = JSON.parse(ls.get("evq") || "[]"); } catch (e) {}
   q.push({ t: Date.now(), type, doc: f ? title(f.name) + (extra ? " · " + extra : "") : (extra || ""), cat: f ? lab(f) : "" });
   ls.set("evq", JSON.stringify(q.slice(-1500)));
@@ -1135,7 +1140,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.49";
+const APPV = "v1.50";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
@@ -1151,7 +1156,7 @@ window.addEventListener("unhandledrejection", e => reportError("App", e.reason))
 function wipeDb() {
   return new Promise(ok => {
     try { if (idb) idb.close(); } catch (e) {}
-    try { const r = indexedDB.deleteDatabase("lidis"); r.onsuccess = r.onerror = r.onblocked = () => ok(); } catch (e) { ok(); }
+    try { const r = indexedDB.deleteDatabase(DB_NAME); r.onsuccess = r.onerror = r.onblocked = () => ok(); } catch (e) { ok(); }
     setTimeout(ok, 4000);
   });
 }
@@ -1161,9 +1166,11 @@ async function logout() {
   try { await flushTrack(); } catch (e) {}
   try { if (token && window.google && google.accounts && google.accounts.oauth2) google.accounts.oauth2.revoke(token, () => {}); } catch (e) {}
   token = null; tokenExp = 0;
-  try { sessionStorage.clear(); } catch (e) {}
-  try { localStorage.clear(); } catch (e) {}
-  try { await caches.delete("lidis-pages"); } catch (e) {}
+  // n'efface que les données de cette version (la vraie app et la version de test ne se touchent pas)
+  for (const st of [sessionStorage, localStorage]) {
+    try { for (const k of Object.keys(st)) if (k.startsWith("test:") === TEST) st.removeItem(k); } catch (e) {}
+  }
+  try { await caches.delete(PAGE_CACHE); } catch (e) {}
   await wipeDb();
   location.replace(location.pathname);
 }
@@ -1218,6 +1225,13 @@ $("promptLater").onclick = () => $("prompt").classList.add("hidden");
 addEventListener("online", () => { $("state").textContent = stateText(); checkPrompt(); });
 addEventListener("offline", () => { $("state").textContent = stateText(); });
 
+if (TEST) {
+  document.title = "TEST – " + document.title;
+  const b = document.createElement("div"); b.id = "testBand";
+  b.textContent = "VERSION DE TEST " + APPV + " · ne pas utiliser chez les clients";
+  b.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#d62828;color:#fff;font:700 13px/1.2 Montserrat,sans-serif;text-align:center;padding:5px 8px;pointer-events:none;opacity:.92";
+  document.body.appendChild(b); document.body.style.paddingBottom = "28px";
+}
 (async () => {
   if ("serviceWorker" in navigator) {
     // Nouvelle version publiée : l'app se recharge seule (hors lecture d'un document), et vérifie à chaque retour au premier plan

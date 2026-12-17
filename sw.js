@@ -1,6 +1,9 @@
 // Service worker : garde l'appli disponible sans réseau.
 // Les documents eux-mêmes sont stockés par l'appli dans IndexedDB.
-const VERSION = "lidis-v1.49";
+// La version de test (dossier /test/) a ses propres caches, jamais effacés par la vraie app (et inversement).
+const TEST = /\/test\//.test(self.location.pathname);
+const FAMILY = TEST ? "lidis-test-v" : "lidis-v";
+const VERSION = FAMILY + "1.50";
 const SHELL = ["./", "index.html", "app.js", "config.js", "manifest.webmanifest",
   "icon-180.png", "icon-192.png", "icon-512.png", "logo-white.svg", "logo.svg", "hello-book.jpg", "hello-catalogue.jpg", "hello-avant.jpg", "fonts/montserrat-latin-500-normal.woff2", "fonts/montserrat-latin-700-normal.woff2", "fonts/montserrat-latin-800-normal.woff2", "vendor/pdf.min.js", "vendor/pdf.worker.min.js"];
 
@@ -8,7 +11,7 @@ self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION && k !== "lidis-pages").map(k => caches.delete(k))))
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith(FAMILY) && k !== VERSION).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener("fetch", e => {
