@@ -981,29 +981,26 @@ function renderStock() {
   }).join("") + (hits.length > MAX ? `<p class="foot">${hits.length} articles trouvés, ${MAX} affichés : précisez la recherche.</p>` : "");
 }
 /* « DDM courtes à pousser » : articles en stock dont un lot arrive à DDM dans l'horizon choisi (15, 30 ou 60 jours).
-   Affiché quand la recherche est vide. Quantité = unités des lots concernés, pas le stock total. */
+   Affiché quand la recherche est vide. Une ligne par DDM : seulement les unités de cette DDM, jamais le stock total. */
 const HZ = [15, 30, 60];
 const horizon = () => HZ.includes(+ls.get("hz")) ? +ls.get("hz") : 30;
 function pushItems(list, hz) {
   const t0 = today0(), lim = t0 + hz * DAY, out = [];
   for (const a of list) {
-    const { lots, total } = stockOf(a);
-    const near = lots.filter(l => l[0] && l[0] <= lim);
-    if (!near.length) continue;
-    out.push({ a, ddm: near[0][0], q: near.reduce((s, l) => s + l[1], 0), total });
+    for (const l of stockOf(a).lots) if (l[0] && l[0] <= lim) out.push({ a, ddm: l[0], q: l[1] }); // une ligne par DDM, avec le stock de cette DDM seulement
   }
   return out.sort((x, y) => x.ddm - y.ddm || y.q - x.q);
 }
 function pushList(list) {
   const hz = horizon(), items = pushItems(list, hz), t0 = today0();
   const chips = HZ.map(h => `<button data-hz="${h}" aria-pressed="${h === hz}">${h} jours</button>`).join("");
-  const head = `<div class="push"><div class="phead"><b>DDM courtes à pousser</b><span>${items.length ? items.length + " article" + (items.length > 1 ? "s" : "") : "Aucun article"}</span></div>
+  const head = `<div class="push"><div class="phead"><b>DDM courtes à pousser</b><span>${items.length ? items.length + " lot" + (items.length > 1 ? "s" : "") : "Aucun lot"}</span></div>
     <div class="seg hz" id="sHz" role="group" aria-label="Horizon de DDM">${chips}</div>`;
   if (!items.length) return head + `<p class="pnone">Rien à pousser : aucun lot n'arrive à DDM dans les ${hz} prochains jours.</p></div>`;
-  return head + items.map(({ a, ddm, q, total }) => {
+  return head + items.map(({ a, ddm, q }) => {
     const d = Math.round((ddm - t0) / DAY), when = d <= 0 ? "aujourd'hui" : d === 1 ? "demain" : `dans ${d} j`;
-    return `<div class="sr pr${d <= 7 ? " urg" : ""}"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}${q < total ? ` · ${fmtQ(total)} en stock au total` : ""}</small></div>
-      <div class="sv"><b class="sq">${fmtQ(q)}</b><small>unités à écouler</small><span class="ddm soon">DDM ${fmtD(ddm)} · ${when}</span></div></div>`;
+    return `<div class="sr pr${d <= 7 ? " urg" : ""}"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div>
+      <div class="sv"><b class="sq">${fmtQ(q)}</b><small>unités à cette DDM</small><span class="ddm soon">DDM ${fmtD(ddm)} · ${when}</span></div></div>`;
   }).join("") + "</div>";
 }
 function openStock() {
@@ -1061,7 +1058,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v42";
+const APPV = "v43";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
