@@ -87,7 +87,7 @@ async function getToken() {
   await loadGis();
   return new Promise((ok, ko) => {
     const client = google.accounts.oauth2.initTokenClient({
-      client_id: C.clientId, scope: SCOPE, hd: C.domain, login_hint: ls.get("email") || undefined,
+      client_id: C.clientId, scope: SCOPE, hd: (C.invites || []).length ? undefined : C.domain, login_hint: ls.get("email") || undefined,
       callback: r => {
         if (r.error) return ko(new Error("Connexion refusée (" + r.error + ")."));
         token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000;
@@ -125,6 +125,10 @@ async function sync() {
     progress(0, "Connexion…");
     await getToken();
     if (!ls.get("email")) { try { const a = await api("/about?fields=user(emailAddress)"); ls.set("email", a.user.emailAddress); } catch (e) {} }
+    { const em = String(ls.get("email") || "").toLowerCase(); // seuls les comptes @lidis.fr et les invités de config.js
+      if (em && !em.endsWith("@" + C.domain) && !(C.invites || []).map(x => x.toLowerCase()).includes(em)) {
+        ls.set("email", ""); token = null; tokenExp = 0; SS.del("tok");
+        throw new Error("Le compte " + em + " n'est pas autorisé : connectez-vous avec votre compte @" + C.domain + "."); } }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     progress(0.02, "Lecture du Drive…");
     const all = []; let pt = "";
@@ -902,6 +906,7 @@ function alert2(t) { $("mt").textContent = "Information"; $("mBody").innerHTML =
 // à chaque mise à jour. Le script vérifie l'identité avec le jeton Google de la session.
 const device = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone/iPad" : /Android/.test(navigator.userAgent) ? (/Mobile/.test(navigator.userAgent) ? "Android téléphone" : "Android tablette") : "Ordinateur";
 function track(type, f, extra) {
+  if ((C.invites || []).map(x => x.toLowerCase()).includes(String(ls.get("email") || "").toLowerCase())) return; // invité : hors statistiques
   if (!C.trackUrl || TEST) return; // la version de test ne compte pas dans le suivi
   let q = []; try { q = JSON.parse(ls.get("evq") || "[]"); } catch (e) {}
   q.push({ t: Date.now(), type, doc: f ? title(f.name) + (extra ? " · " + extra : "") : (extra || ""), cat: f ? lab(f) : "" });
@@ -1140,7 +1145,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.50";
+const APPV = "v1.52";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
