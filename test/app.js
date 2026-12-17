@@ -592,7 +592,7 @@ function zoomTo(z, x, y) {
       else { lastTap = now; tapXY = [x, y]; box._touch = now; if (vStockOk()) { const cx = t.clientX, cy = t.clientY; clearTimeout(box._tap); box._tap = setTimeout(() => productTap(cx, cy), 330); } }
     }
   });
-  // Souris (ordinateur) : un clic sur un produit de la Mise en avant affiche son stock
+  // Souris (ordinateur) : un clic sur un produit d'un document affiche son stock
   box.addEventListener("click", e => { if (Date.now() - (box._touch || 0) > 800 && vStockOk()) productTap(e.clientX, e.clientY); });
   // Pincement du pavé tactile sur ordinateur (Ctrl + molette)
   let wz = null;
@@ -814,28 +814,57 @@ function shareMenu() {
     catch (e) { msg("Téléchargement impossible."); }
   };
 }
-/* Stock depuis la Mise en avant : toucher un produit affiche son stock ; le bouton « Stock » liste toute la page.
-   Les codes article sont lus dans le texte de la page (« … C/24 - 509072 DDM … »), puis retrouvés dans le stock (0509072). */
-const vStockOk = () => !!(stock && vFile && vFile.cat === "destockage" && !vFile.mime.startsWith("image/") && vDoc);
-const showVStock = () => $("vStock").classList.toggle("hidden", !(stock && vFile && vFile.cat === "destockage" && !vFile.mime.startsWith("image/")));
+/* Stock depuis un document (catalogues, books, offres, Mise en avant) : toucher un produit affiche son stock ;
+   le bouton « Stock » liste toute la page. Les codes article sont lus dans le texte de la page, puis retrouvés dans le stock. */
+const vStockOn = () => !!(stock && vFile && !vFile.mime.startsWith("image/"));
+const vStockOk = () => vStockOn() && !!vDoc;
+const showVStock = () => $("vStock").classList.toggle("hidden", !vStockOn());
 let stockCodes = null;
 const knownCodes = () => { if (!stockCodes || stockCodes.at !== stock.at) { stockCodes = new Set(); stockCodes.at = stock.at; for (const k in stock.w) for (const a of stock.w[k]) stockCodes.add(a[0].replace(/^0+/, "")); } return stockCodes; };
+/* Codes article d'une page, à partir des morceaux de texte de pdf.js. On recompose chaque ligne (l'ordre du texte n'est pas fiable),
+   puis on cherche les formats des documents LIDIS : « C/24 - 509072 », « 532139 - C/1 », « 554021 - @ » ou « - # », « Réf. 758 479 »,
+   ou un code seul sur 6 chiffres (« 606216 »). Seuls les codes présents dans le fichier de stock sont gardés. */
+const CODE_RE = [
+  /(?:^|\s)-\s*0*(\d{3,7})(?![\d,.])/g,
+  /(?:^|[^\d,.])0*(\d{3,7})\s*-\s*(?=[^\d\s]|$)/g,
+  /r[ée]f\.?\s*:?\s*(\d{3}\s?\d{3,4}|\d{3,7})(?!\d)/gi
+];
+const CODE_SEUL = /^\s*(0?\d{6})\s*$/; // morceau de texte qui n'est qu'un code (« 606216 »)
+function findCodes(items, known) {
+  const lines = [], out = [];
+  for (const it of items) {
+    if (!it.str || !it.str.trim()) continue;
+    const y = it.transform[5]; let L = lines.find(l => Math.abs(l.y - y) < 3);
+    if (!L) lines.push(L = { y, items: [] }); L.items.push(it);
+    const m = it.str.match(CODE_SEUL), c = m && m[1].replace(/^0+/, "");
+    if (c && known.has(c) && !out.some(o => o.c === c)) out.push({ c, it, f: 0.5 });
+  }
+  for (const L of lines) {
+    L.items.sort((a, b) => a.transform[4] - b.transform[4]);
+    let s = ""; const map = [];
+    for (const it of L.items) {
+      if (s) { s += " "; map.push(null); }
+      for (let k = 0; k < it.str.length; k++) map.push([it, k / it.str.length]);
+      s += it.str;
+    }
+    for (const re of CODE_RE) {
+      re.lastIndex = 0; let m;
+      while ((m = re.exec(s))) {
+        const c = m[1].replace(/\s/g, "").replace(/^0+/, ""), at = map[m.index + m[0].indexOf(m[1])];
+        if (at && known.has(c) && !out.some(o => o.c === c)) out.push({ c, it: at[0], f: at[1] });
+      }
+    }
+  }
+  return out;
+}
 // Codes de la page n, avec leur position (fraction de la largeur / hauteur de la page), en cache pour le document ouvert
 const codeCache = new Map();
 async function pageCodePos(n) {
   const key = vFile.id + "|" + n; if (codeCache.has(key)) return codeCache.get(key);
-  const pg = await vDoc.getPage(n), v = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent(), known = knownCodes(), out = [];
-  const items = tc.items.filter(i => i.str && i.str.trim());
-  // Un code peut être un morceau de texte à part, juste à droite d'un « - » sur la même ligne (l'ordre du texte n'est pas fiable)
-  const dash = items.filter(i => /-\s*$/.test(i.str));
-  const afterDash = it => dash.some(d => Math.abs(d.transform[5] - it.transform[5]) < 3 && Math.abs(d.transform[4] + (d.width || 0) - it.transform[4]) < 15);
-  items.forEach(it => {
-    let m = it.str.match(/(?:^|\s)-\s*0*(\d{3,7})(?!\d)/);
-    if (!m && afterDash(it)) m = it.str.match(/^\s*0*(\d{3,7})(?!\d)/);
-    if (!m || !known.has(m[1]) || out.some(o => o.c === m[1])) return;
-    const [x, y] = v.convertToViewportPoint(it.transform[4], it.transform[5]);
-    const w = (it.width || 0) / v.width;
-    out.push({ c: m[1], x: x / v.width + w / 2, y: y / v.height });
+  const pg = await vDoc.getPage(n), v = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent();
+  const out = findCodes(tc.items, knownCodes()).map(({ c, it, f }) => {
+    const [x, y] = v.convertToViewportPoint(it.transform[4] + (it.width || 0) * f, it.transform[5]);
+    return { c, x: x / v.width + 0.02, y: y / v.height };
   });
   if (codeCache.size > 40) codeCache.clear();
   codeCache.set(key, out); return out;
@@ -867,7 +896,7 @@ function showStockModal(codes, n, one) {
     const rows = !wh ? '<p class="foot" style="margin:8px 0">Choisissez votre entrepôt.</p>' : codes.map(c => {
       const a = byCode.get(c);
       if (!a) return `<div class="sr"><div class="sl"><b>Code ${esc(c)}</b><small>Pas référencé dans cet entrepôt</small></div></div>`;
-      // Mise en avant : seulement le lot à la DDM la plus courte, jamais le stock total (demande de Jean-Marie)
+      // Seulement le lot à la DDM la plus courte, jamais le stock total (demande de Jean-Marie)
       const { total, first } = stockOf(a);
       if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
       const d = first ? Math.round((first[0] - t0) / DAY) : null;
@@ -1174,7 +1203,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.54";
+const APPV = "v1.55";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
