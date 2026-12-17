@@ -499,7 +499,7 @@ async function openDoc(id, page = 1) {
   const blob = have.has(id) ? await get("files", id) : null; vBlob = blob;
   if (!blob) { alert2("Ce document n'est pas encore dans la tablette. Faites une mise à jour en Wi-Fi."); return; }
   track("document", f);
-  vFile = f; vCur = vStart = page; $("vShare").classList.toggle("hidden", f.mime.startsWith("image/"));
+  vFile = f; vCur = vStart = page; $("vShare").classList.toggle("hidden", f.mime.startsWith("image/")); showVStock();
   ls.set("last", JSON.stringify({ id, page }));
   $("viewer").classList.remove("hidden"); $("vTitle").textContent = title(f.name); $("pages").innerHTML = '<p style="color:#fff;text-align:center">Ouverture…</p>';
   document.body.style.overflow = "hidden"; vZoom = 1; history.pushState({ v: 1 }, "");
@@ -798,6 +798,42 @@ function shareMenu() {
     catch (e) { msg("Téléchargement impossible."); }
   };
 }
+/* Stock depuis la Mise en avant : bouton « Stock » qui liste les produits de la page affichée.
+   Les codes article sont lus dans le texte de la page (« … C/24 - 509072 DDM … »), puis retrouvés dans le stock (0509072). */
+const showVStock = () => $("vStock").classList.toggle("hidden", !(stock && vFile && vFile.cat === "destockage" && !vFile.mime.startsWith("image/")));
+function pageCodes(text) {
+  const all = new Set(); for (const k in stock.w) for (const a of stock.w[k]) all.add(a[0].replace(/^0+/, ""));
+  const out = [];
+  for (const m of text.matchAll(/(?:^|\s)-\s*0*(\d{3,7})(?!\d)/g)) if (all.has(m[1]) && !out.includes(m[1])) out.push(m[1]);
+  return out;
+}
+async function pageStock() {
+  if (!vDoc || !stock) return;
+  const n = vCur, pg = await vDoc.getPage(n), tc = await pg.getTextContent();
+  const codes = pageCodes(tc.items.map(i => i.str).join(" "));
+  const draw = () => {
+    const wh = ls.get("wh"), list = wh ? stock.w[wh] || [] : [], t0 = today0();
+    const byCode = new Map(list.map(a => [a[0].replace(/^0+/, ""), a]));
+    const rows = !wh ? '<p class="foot" style="margin:8px 0">Choisissez votre entrepôt.</p>' : codes.map(c => {
+      const a = byCode.get(c);
+      if (!a) return `<div class="sr"><div class="sl"><b>Code ${esc(c)}</b><small>Pas référencé dans cet entrepôt</small></div></div>`;
+      const { lots, total } = stockOf(a);
+      const right = total > 0 ? `<b class="sq">${fmtQ(total)}</b><small>unités</small>` : `<span class="rupt">Rupture</span>`;
+      const det = lots.filter(l => l[0]).map(l => { const d = Math.round((l[0] - t0) / DAY); return `<div><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(l[0])}</span><span>${fmtQ(l[1])}</span></div>`; }).join("");
+      return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${det ? `<div class="lots">${det}</div>` : ""}</div><div class="sv">${right}</div></div>`;
+    }).join("");
+    $("mBody").innerHTML = `<div class="seg" id="pWh" role="group" aria-label="Entrepôt">${WH.map(([k, nm]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${nm}</button>`).join("")}</div>
+      <p class="sinfo">${wh ? stockInfo() : ""}</p>
+      <div class="pst">${codes.length ? rows : '<p class="foot" style="margin:8px 0">Aucun code article trouvé sur cette page.</p>'}</div>`;
+    $("pWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); draw(); };
+  };
+  $("mt").textContent = `Stock · page ${n}`; draw();
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
+  $("ok").textContent = "Fermer";
+  $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  track("stock", vFile, "p. " + n);
+}
+$("vStock").onclick = () => pageStock().catch(e => reportError("Stock page", e));
 $("vShare").onclick = () => { if (vDoc && vFile) shareMenu(); };
 function closeViewer() {
   $("viewer").classList.add("hidden"); document.body.style.overflow = "";
@@ -1015,7 +1051,7 @@ $("sWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) retur
 $("sRes").onclick = e => { const b = e.target.closest("[data-hz]"); if (!b) return; ls.set("hz", b.dataset.hz); renderStock(); };
 let sT; $("sq").oninput = () => { clearTimeout(sT); sT = setTimeout(renderStock, 150); };
 addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden")) closeStock(); });
-const showStockBtn = () => $("stockBtn").classList.toggle("hidden", !stock);
+const showStockBtn = () => { $("stockBtn").classList.toggle("hidden", !stock); if (typeof showVStock === "function") showVStock(); };
 
 /* ---------- l'app peut-elle s'ouvrir sans réseau ? (affiché en bas de l'écran) ---------- */
 let offlineReady = null;
@@ -1058,7 +1094,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v43";
+const APPV = "v44";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
