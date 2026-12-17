@@ -853,10 +853,14 @@ function showStockModal(codes, n, one) {
     const rows = !wh ? '<p class="foot" style="margin:8px 0">Choisissez votre entrepôt.</p>' : codes.map(c => {
       const a = byCode.get(c);
       if (!a) return `<div class="sr"><div class="sl"><b>Code ${esc(c)}</b><small>Pas référencé dans cet entrepôt</small></div></div>`;
-      const { lots, total } = stockOf(a);
-      const right = total > 0 ? `<b class="sq">${fmtQ(total)}</b><small>unités</small>` : `<span class="rupt">Rupture</span>`;
-      const det = lots.filter(l => l[0]).map(l => { const d = Math.round((l[0] - t0) / DAY); return `<div><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(l[0])}</span><span>${fmtQ(l[1])}</span></div>`; }).join("");
-      return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${det ? `<div class="lots">${det}</div>` : ""}</div><div class="sv">${right}</div></div>`;
+      // Mise en avant : seulement le lot à la DDM la plus courte, jamais le stock total (demande de Jean-Marie)
+      const { total, first } = stockOf(a);
+      if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
+      const d = first ? Math.round((first[0] - t0) / DAY) : null;
+      const right = first
+        ? `<b class="sq">${fmtQ(first[1])}</b><small>unités à cette DDM</small><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>`
+        : `<span class="ddm none">DDM non renseignée</span>`;
+      return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
     }).join("");
     $("mBody").innerHTML = `<div class="seg" id="pWh" role="group" aria-label="Entrepôt">${WH.map(([k, nm]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${nm}</button>`).join("")}</div>
       <p class="sinfo">${wh ? stockInfo() : ""}</p>
@@ -1131,7 +1135,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.47";
+const APPV = "v1.48";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
