@@ -57,6 +57,7 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 
 /* outils */
 .tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:18px 0 4px}
+.lkl{display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow:auto}.lk{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}.lk input{width:22px;height:22px;flex:none}.lk span{display:flex;flex-direction:column}.lk small{color:#667;font-size:13px}.lkin,.lkta{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;font-size:15px}.lkta{resize:vertical}
 .tools input{flex:1 1 260px;min-height:50px;border:1px solid var(--line);border-radius:12px;padding:0 16px;font-size:17px;background:var(--card)}
 .chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .chips button{white-space:nowrap;flex:none}
@@ -286,6 +287,7 @@ body:has(#testBand) .cfoot{padding-bottom:36px}
   <div class="tools">
     <input id="q" type="search" placeholder="Rechercher un catalogue, un vin, un fournisseur…" aria-label="Rechercher">
     <button id="stockBtn" class="hidden">Stock &amp; DDM</button>
+    <button id="linksBtn" class="hidden">Envoyer des liens</button>
     <button id="newsBtn">Nouveautés</button>
     <button id="clientBtn" class="gold">+ Nouveau client</button>
   </div>
