@@ -134,7 +134,7 @@ async function sync() {
     const all = []; let pt = "";
     do {
       const q = new URLSearchParams({ corpora: "drive", driveId: C.driveId, includeItemsFromAllDrives: "true", supportsAllDrives: "true",
-        q: "trashed = false", pageSize: "1000", fields: "nextPageToken,files(id,name,mimeType,parents,size,md5Checksum,modifiedTime,createdTime)" });
+        q: "trashed = false", pageSize: "1000", fields: "nextPageToken,files(id,name,mimeType,parents,size,md5Checksum,modifiedTime,createdTime,description)" });
       if (pt) q.set("pageToken", pt);
       const r = await api("/files?" + q); all.push(...r.files); pt = r.nextPageToken || "";
     } while (pt);
@@ -163,7 +163,7 @@ async function sync() {
     const folders = {}; for (const f of all) if (f.mimeType === "application/vnd.google-apps.folder") folders[f.id] = f;
     const docs = all.filter(f => f.mimeType === "application/pdf" || /^image\/(jpeg|png)$/.test(f.mimeType)).map(f => ({
       id: f.id, name: f.name, mime: f.mimeType, size: +f.size || 0, md5: f.md5Checksum || f.modifiedTime,
-      created: f.createdTime, modified: f.modifiedTime, ...classify(f, folders) }));
+      created: f.createdTime, modified: f.modifiedTime, link: ((f.description || "").match(/https?:\/\/\S+/) || [""])[0], ...classify(f, folders) }));
 
     // Message et bannière depuis le Google Sheet
     // On lit d'abord le Sheet par son identifiant, sinon on le cherche par son nom.
@@ -766,8 +766,9 @@ async function renderShare(type) {
 }
 function download(blob, fname) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const docFile = () => new File([vBlob], vFile.name.replace(/[^\w\u00C0-\u017F .-]+/g, "") || "catalogue.pdf", { type: vFile.mime });
-/* Lien en ligne (Calaméo…) d'un document : lignes « calameo » du Sheet, titre = nom du document (ou son début), lien = adresse */
+/* Lien en ligne (Calaméo…) d'un document : description du PDF sur le Drive, sinon config.js ou lignes « calameo » du Sheet, titre = nom du document (ou son début), lien = adresse */
 function webLink(f) {
+  if (f.link) return unwrapLink(f.link.trim()); // lien collé dans la description du PDF sur le Drive
   const n = nrm(title(f.name)).trim();
   const r = [...liveRows("calameo"), ...liveRows("lien"), ...((window.LIDIS_CONFIG || {}).liensEnLigne || [])].find(r => { const t = nrm(r.titre || "").trim(); return t && /^https?:\/\//i.test(r.lien || "") && (n === t || n.startsWith(t)); });
   return r ? unwrapLink(r.lien.trim()) : "";
@@ -1234,7 +1235,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.61";
+const APPV = "v1.62";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
