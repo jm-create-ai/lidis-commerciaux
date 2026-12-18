@@ -452,6 +452,7 @@ function render() {
   const st = stock ? `Stock du ${new Date(stock.at).toLocaleDateString("fr-FR")} (${Object.values(stock.w).reduce((n, l) => n + l.length, 0).toLocaleString("fr-FR")} lignes).` : (ls.get("stockState") || "");
   const t6n = tarif ? Object.keys(tarif).length : 0, t6s = t6n ? `T6 : ${t6n.toLocaleString("fr-FR")} prix.` : (ls.get("tarifState") || "T6 : pas encore chargé.");
   $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""} ${st} ${t6s} ${ls.get("adminState") || ""}`;
+  $("linksBtn").classList.toggle("hidden", !linkDocs().length);
   offBadge();
 }
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
@@ -789,12 +790,57 @@ function unwrapLink(u) {
   } catch (e) {}
   return u;
 }
+/* ---------- Envoi de plusieurs liens en ligne (Calaméo) avec un e-mail pré-rédigé ---------- */
+const linkDocs = () => index.filter(f => shown(f) && f.mime === "application/pdf" && webLink(f)).sort((a, b) => stamp(b) - stamp(a));
+function linksMail(sel) {
+  const fs = linkDocs().filter(f => sel.has(f.id)), sig = ls.get("sig") || "";
+  const subject = fs.length === 1 ? `LIDIS : ${title(fs[0].name)}` : "LIDIS : nos catalogues en ligne";
+  const body = `Bonjour,\n\n${fs.length > 1 ? "Voici les catalogues LIDIS dont nous avons parlé, à consulter en ligne :" : "Voici le catalogue LIDIS dont nous avons parlé, à consulter en ligne :"}\n\n`
+    + fs.map(f => `• ${title(f.name)} :\n${webLink(f)}`).join("\n\n")
+    + `\n\nJe reste à votre disposition pour toute question ou pour passer commande.\n\nBien cordialement,\n${sig}`.trimEnd() + "\n";
+  return { subject, body, fs };
+}
+function linksMenu(pre) {
+  const docs = linkDocs(), sel = new Set(pre && docs.some(f => f.id === pre) ? [pre] : []), desk = isDesktop();
+  let edited = false;
+  $("mt").textContent = "Envoyer des liens";
+  $("mBody").innerHTML = docs.length ? `<p class="foot" style="margin:0 0 8px">Cochez les catalogues à envoyer : le client reçoit des liens légers à consulter en ligne, sans pièce jointe.</p>
+    <div class="lkl">${docs.map(f => `<label class="lk"><input type="checkbox" value="${esc(f.id)}"${sel.has(f.id) ? " checked" : ""}><span>${esc(title(f.name))}<small>${esc(lab(f))}</small></span></label>`).join("")}</div>
+    <h3 class="shh">Votre signature <small>(gardée pour les prochains envois)</small></h3>
+    <input id="lkSig" class="lkin" placeholder="Prénom Nom, LIDIS, téléphone" value="${esc(ls.get("sig") || "")}">
+    <h3 class="shh">Objet</h3><input id="lkSub" class="lkin">
+    <h3 class="shh">Message <small>(modifiable)</small></h3><textarea id="lkBody" class="lkta" rows="10"></textarea>
+    <div class="shopts"><button class="primary" id="lkMail">Ouvrir dans la messagerie</button>${!desk && navigator.share ? '<button id="lkShare">Envoyer par une autre appli</button>' : ""}<button id="lkCopy">Copier le texte</button></div>
+    <p id="lkMsg" class="shmsg"></p>`
+    : `<p>Aucun catalogue n'a encore de lien en ligne.</p><p class="foot">Pour en ajouter un : sur le Drive, clic droit sur le PDF › Informations sur le fichier › Description, collez-y le lien Calaméo, puis faites « Mettre à jour ».</p>`;
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
+  $("ok").textContent = "Fermer";
+  $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  if (!docs.length) return;
+  const msg = t => { $("lkMsg").textContent = t; };
+  const fill = () => { if (edited) return; const m = linksMail(sel); $("lkSub").value = m.subject; $("lkBody").value = sel.size ? m.body : ""; };
+  fill();
+  $("mBody").querySelectorAll(".lk input").forEach(c => c.onchange = () => { c.checked ? sel.add(c.value) : sel.delete(c.value); fill(); });
+  $("lkSig").oninput = () => { ls.set("sig", $("lkSig").value.trim()); fill(); };
+  $("lkBody").oninput = $("lkSub").oninput = () => { edited = true; };
+  const ready = () => { if (!sel.size) { msg("Cochez au moins un catalogue."); return false; } return true; };
+  const done = how => linksMail(sel).fs.forEach(f => track("partage", f, "lien en ligne (" + how + ")"));
+  $("lkMail").onclick = () => { if (!ready()) return;
+    location.href = "mailto:?subject=" + encodeURIComponent($("lkSub").value) + "&body=" + encodeURIComponent($("lkBody").value);
+    done("mail"); msg("Votre messagerie s'ouvre avec le message prêt : ajoutez l'adresse du client et envoyez."); };
+  if ($("lkShare")) $("lkShare").onclick = async () => { if (!ready()) return;
+    try { await navigator.share({ title: $("lkSub").value, text: $("lkBody").value }); done("partage"); msg("Message envoyé."); } catch (e) { if (!e || e.name !== "AbortError") msg("Envoi impossible sur cet appareil."); } };
+  $("lkCopy").onclick = async () => { if (!ready()) return;
+    try { await navigator.clipboard.writeText($("lkBody").value); done("copie"); msg("Texte copié : collez-le dans votre e-mail."); } catch (e) { msg("Copie impossible : sélectionnez le texte du message."); } };
+}
+$("linksBtn").onclick = () => linksMenu();
+
 function shareMenu() {
   const desk = isDesktop(), sz = vFile.size || (vBlob && vBlob.size) || 0, big = sz > 20 * 1048576, url = webLink(vFile);
   $("mt").textContent = "Partager";
   $("mBody").innerHTML = `<p><b>${esc(title(vFile.name))}</b></p>
     ${url ? `<h3 class="shh">Lien du catalogue en ligne <small>(Calaméo, léger)</small></h3>
-    <div class="shopts"><button class="primary" id="shLink">${desk ? "Copier le lien" : "Envoyer le lien"}</button></div>` : ""}
+    <div class="shopts"><button class="primary" id="shLink">${desk ? "Copier le lien" : "Envoyer le lien"}</button><button id="shLinks">Plusieurs catalogues + mail rédigé</button></div>` : ""}
     <h3 class="shh">Tout le catalogue <small>(PDF · ${mb(sz)})</small></h3>
     ${big ? `<p class="shwarn">Attention : ${mb(sz)}, c'est trop lourd pour la plupart des messageries (limite de 20 à 25 Mo). Le client risque de ne pas le recevoir : ${url ? "envoyez plutôt le lien ci-dessus." : "préférez l'envoi des pages utiles."}</p>` : ""}
     <div class="shopts"><button class="${url ? "" : "primary"}" id="shDoc">${desk ? "Télécharger le catalogue (PDF)" : "Envoyer le catalogue"}</button></div>
@@ -806,6 +852,7 @@ function shareMenu() {
   $("ok").textContent = "Fermer";
   $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
   const msg = t => { $("shMsg").textContent = t; };
+  if ($("shLinks")) $("shLinks").onclick = () => linksMenu(vFile.id);
   if ($("shLink")) $("shLink").onclick = async () => {
     const name = title(vFile.name), text = name + " (LIDIS) : " + url;
     try {
@@ -1240,7 +1287,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.64";
+const APPV = "v1.65";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
