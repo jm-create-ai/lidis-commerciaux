@@ -151,7 +151,9 @@ async function sync() {
     // Le Drive ne donne pas toujours aux commerciaux la liste de ce dossier (partage par groupe) :
     // on la demande alors au script de suivi, qui la lit avec les droits du propriétaire.
     let adminVia = "Drive";
-    if (C.trackUrl && C.adminFolderId && !all.some(f => f.admin && /\.csv$/i.test(f.name))) {
+    // (la liste peut aussi être partielle : il manque alors le stock ou le tarif, on complète par le script)
+    const adminCsv = re => all.some(f => f.admin && /\.csv$/i.test(f.name) && re.test(f.name));
+    if (C.trackUrl && C.adminFolderId && !(adminCsv(/stock/i) && adminCsv(/tarif/i))) {
       try {
         const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token, action: "admin" }) });
         const j = await r.json();
@@ -1240,7 +1242,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.63";
+const APPV = "v1.64";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
