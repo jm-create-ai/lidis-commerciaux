@@ -770,7 +770,18 @@ const docFile = () => new File([vBlob], vFile.name.replace(/[^\w\u00C0-\u017F .-
 function webLink(f) {
   const n = nrm(title(f.name)).trim();
   const r = [...liveRows("calameo"), ...liveRows("lien")].find(r => { const t = nrm(r.titre || "").trim(); return t && /^https?:\/\//i.test(r.lien || "") && (n === t || n.startsWith(t)); });
-  return r ? r.lien.trim() : "";
+  return r ? unwrapLink(r.lien.trim()) : "";
+}
+// Lien collé depuis un e-mail filtré par Mailinblack (…/securelink/?url=…&key=…) : on retrouve le vrai lien
+function unwrapLink(u) {
+  try {
+    const x = new URL(u.replace(/&amp;/g, "&"));
+    if (/mailinblack\./i.test(x.hostname) && x.searchParams.get("key")) {
+      const k = x.searchParams.get("key").replace(/-/g, "+").replace(/_/g, "/"), j = JSON.parse(atob(k + "===".slice((k.length + 3) % 4)));
+      if (j && /^https?:\/\//i.test(j.url || "")) return j.url;
+    }
+  } catch (e) {}
+  return u;
 }
 function shareMenu() {
   const desk = isDesktop(), sz = vFile.size || (vBlob && vBlob.size) || 0, big = sz > 20 * 1048576, url = webLink(vFile);
@@ -1223,7 +1234,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.59";
+const APPV = "v1.60";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
