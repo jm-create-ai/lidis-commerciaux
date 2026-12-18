@@ -768,13 +768,21 @@ async function renderShare(type) {
 }
 function download(blob, fname) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const docFile = () => new File([vBlob], vFile.name.replace(/[^\w\u00C0-\u017F .-]+/g, "") || "catalogue.pdf", { type: vFile.mime });
+/* Lien en ligne (Calaméo…) d'un document : lignes « calameo » du Sheet, titre = nom du document (ou son début), lien = adresse */
+function webLink(f) {
+  const n = nrm(title(f.name)).trim();
+  const r = [...liveRows("calameo"), ...liveRows("lien")].find(r => { const t = nrm(r.titre || "").trim(); return t && /^https?:\/\//i.test(r.lien || "") && (n === t || n.startsWith(t)); });
+  return r ? r.lien.trim() : "";
+}
 function shareMenu() {
-  const desk = isDesktop(), sz = vFile.size || (vBlob && vBlob.size) || 0, big = sz > 20 * 1048576;
+  const desk = isDesktop(), sz = vFile.size || (vBlob && vBlob.size) || 0, big = sz > 20 * 1048576, url = webLink(vFile);
   $("mt").textContent = "Partager";
   $("mBody").innerHTML = `<p><b>${esc(title(vFile.name))}</b></p>
+    ${url ? `<h3 class="shh">Lien du catalogue en ligne <small>(Calaméo, léger)</small></h3>
+    <div class="shopts"><button class="primary" id="shLink">${desk ? "Copier le lien" : "Envoyer le lien"}</button></div>` : ""}
     <h3 class="shh">Tout le catalogue <small>(PDF · ${mb(sz)})</small></h3>
-    ${big ? `<p class="shwarn">Attention : ${mb(sz)}, c'est trop lourd pour la plupart des messageries (limite de 20 à 25 Mo). Le client risque de ne pas le recevoir : préférez l'envoi des pages utiles.</p>` : ""}
-    <div class="shopts"><button class="primary" id="shDoc">${desk ? "Télécharger le catalogue (PDF)" : "Envoyer le catalogue"}</button></div>
+    ${big ? `<p class="shwarn">Attention : ${mb(sz)}, c'est trop lourd pour la plupart des messageries (limite de 20 à 25 Mo). Le client risque de ne pas le recevoir : ${url ? "envoyez plutôt le lien ci-dessus." : "préférez l'envoi des pages utiles."}</p>` : ""}
+    <div class="shopts"><button class="${url ? "" : "primary"}" id="shDoc">${desk ? "Télécharger le catalogue (PDF)" : "Envoyer le catalogue"}</button></div>
     <h3 class="shh">Cette page seulement <small>(page ${vCur}, en image)</small></h3>
     <div class="shopts">${desk ? `<button id="shCopy">Copier la page</button><button id="shDl">Télécharger la page</button>` : `<button id="shPage">Envoyer la page</button>`}</div>
     ${desk ? `<p class="foot" style="margin:12px 0 0">Joignez le PDF ou l'image téléchargés à votre e-mail. Une page copiée se colle directement dans le message avec Ctrl + V (Cmd + V sur Mac).</p>` : ""}
@@ -783,6 +791,13 @@ function shareMenu() {
   $("ok").textContent = "Fermer";
   $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
   const msg = t => { $("shMsg").textContent = t; };
+  if ($("shLink")) $("shLink").onclick = async () => {
+    const name = title(vFile.name), text = name + " (LIDIS) : " + url;
+    try {
+      if (!desk && navigator.share) { await navigator.share({ title: name, text: name + " (LIDIS)", url }); track("partage", vFile, "lien en ligne"); return msg("Lien envoyé."); }
+      await navigator.clipboard.writeText(text); track("partage", vFile, "lien en ligne (copie)"); msg("Lien copié : collez-le dans votre e-mail (Ctrl + V ou Cmd + V).");
+    } catch (e) { if (!e || e.name !== "AbortError") msg("Lien : " + url); }
+  };
   $("shDoc").onclick = async () => {
     if (!vBlob) return msg("Document indisponible.");
     const f = docFile();
@@ -1210,7 +1225,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.58";
+const APPV = "v1.59";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
