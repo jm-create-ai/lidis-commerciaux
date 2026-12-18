@@ -11,6 +11,11 @@ window.LIDIS_CONFIG = {
   domain: "lidis.fr",
   invites: ["o.berbinau@gmail.com"],   // adresses hors lidis.fr autorisées à se connecter (hors statistiques et récap)
   trackUrl: "https://script.google.com/macros/s/AKfycbxPsqbGQIj9IPODm4Cn6LgwWC-Pw78pNDxpOxTKp8r5wVdwpWpK4CzYD_obg5es3umVYA/exec",                        // adresse du script Google « Suivi appli » (vide = pas de suivi)
+  // Liens en ligne (Calaméo) des catalogues lourds : titre = nom du PDF (ou son début), lien = adresse
+  liensEnLigne: [
+    { titre: "F8 Janvier 2027", lien: "https://www.calameo.com/read/006970252ab56d130c7a0?authid=kdaEseNz6SmW" },
+    { titre: "Colis Janvier 2027", lien: "https://www.calameo.com/read/00697025243fd99e0dfe2?authid=2e4dtvJ6BtCJ" }
+  ],
   syncEveryHours: 18,                  // proposer une mise à jour si la dernière date de plus de 18 h
   newDays: 7                           // badge « Nouveau » pendant 7 jours
 };
