@@ -769,7 +769,7 @@ const docFile = () => new File([vBlob], vFile.name.replace(/[^\w\u00C0-\u017F .-
 /* Lien en ligne (Calaméo…) d'un document : lignes « calameo » du Sheet, titre = nom du document (ou son début), lien = adresse */
 function webLink(f) {
   const n = nrm(title(f.name)).trim();
-  const r = [...liveRows("calameo"), ...liveRows("lien")].find(r => { const t = nrm(r.titre || "").trim(); return t && /^https?:\/\//i.test(r.lien || "") && (n === t || n.startsWith(t)); });
+  const r = [...liveRows("calameo"), ...liveRows("lien"), ...((window.LIDIS_CONFIG || {}).liensEnLigne || [])].find(r => { const t = nrm(r.titre || "").trim(); return t && /^https?:\/\//i.test(r.lien || "") && (n === t || n.startsWith(t)); });
   return r ? unwrapLink(r.lien.trim()) : "";
 }
 // Lien collé depuis un e-mail filtré par Mailinblack (…/securelink/?url=…&key=…) : on retrouve le vrai lien
@@ -1234,7 +1234,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.60";
+const APPV = "v1.61";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
