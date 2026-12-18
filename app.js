@@ -754,7 +754,10 @@ let sp; $("pages").addEventListener("scroll", () => {
 // Partager la page affichée (image), par e-mail ou messagerie, via le menu de partage de l'appareil
 // Sur tablette et téléphone : menu de partage de l'appareil (Gmail, Outlook, WhatsApp…).
 // Sur ordinateur : copier l'image (à coller dans un e-mail avec Ctrl+V / Cmd+V) ou la télécharger.
-const isDesktop = () => !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+// Tablettes Android en « version ordinateur » (Chrome, Samsung Internet…) : l'agent ne dit plus Android,
+// on les reconnaît à leur écran tactile comme pointeur principal et au partage natif.
+const isDesktop = () => !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))
+  && !(navigator.maxTouchPoints > 0 && navigator.share && window.matchMedia && matchMedia("(pointer: coarse)").matches);
 async function renderShare(type) {
   const n = vCur, name = title(vFile.name);
   const page = await vDoc.getPage(n), v0 = page.getViewport({ scale: 1 }), v = page.getViewport({ scale: 1600 / v0.width });
@@ -1235,7 +1238,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.62";
+const APPV = "v1.63";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
