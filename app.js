@@ -1138,10 +1138,12 @@ function pushItems(list, hz) {
   }
   return out.sort((x, y) => x.ddm - y.ddm || y.q - x.q);
 }
+let pushOpen = false; // la liste « DDM courtes à pousser » ne s'affiche qu'après un toucher sur son bouton
 function pushList(list) {
   const hz = horizon(), items = pushItems(list, hz), t0 = today0();
+  if (!pushOpen) return `<button class="pbtn" data-push="1"><b>DDM courtes à pousser</b><span>${items.length ? items.length + " lot" + (items.length > 1 ? "s" : "") + " à " + hz + " jours" : "Aucun lot à " + hz + " jours"}</span><i>›</i></button>`;
   const chips = HZ.map(h => `<button data-hz="${h}" aria-pressed="${h === hz}">${h} jours</button>`).join("");
-  const head = `<div class="push"><div class="phead"><b>DDM courtes à pousser</b><span>${items.length ? items.length + " lot" + (items.length > 1 ? "s" : "") : "Aucun lot"}</span></div>
+  const head = `<div class="push"><div class="phead"><b>DDM courtes à pousser</b><span>${items.length ? items.length + " lot" + (items.length > 1 ? "s" : "") : "Aucun lot"}</span><button class="phide" data-push="0">Masquer</button></div>
     <div class="seg hz" id="sHz" role="group" aria-label="Horizon de DDM">${chips}</div>`;
   if (!items.length) return head + `<p class="pnone">Rien à pousser : aucun lot n'arrive à DDM dans les ${hz} prochains jours.</p></div>`;
   return head + items.map(({ a, ddm, q }) => {
@@ -1151,6 +1153,7 @@ function pushList(list) {
   }).join("") + "</div>";
 }
 function openStock() {
+  pushOpen = false;
   $("stockv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ s: 1 }, "");
   renderStock(); track("stock", null, (WH.find(w => w[0] === ls.get("wh")) || [, ""])[1]);
   if (ls.get("wh") && stock) setTimeout(() => $("sq").focus({ preventScroll: true }), 50);
@@ -1159,7 +1162,7 @@ function closeStock() { $("stockv").classList.add("hidden"); document.body.style
 $("stockBtn").onclick = openStock;
 $("sClose").onclick = () => history.back();
 $("sWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); renderStock(); $("sq").focus({ preventScroll: true }); };
-$("sRes").onclick = e => { const b = e.target.closest("[data-hz]"); if (!b) return; ls.set("hz", b.dataset.hz); renderStock(); };
+$("sRes").onclick = e => { const p = e.target.closest("[data-push]"); if (p) { pushOpen = p.dataset.push === "1"; renderStock(); return; } const b = e.target.closest("[data-hz]"); if (!b) return; ls.set("hz", b.dataset.hz); renderStock(); };
 let sT; $("sq").oninput = () => { clearTimeout(sT); sT = setTimeout(renderStock, 150); };
 addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden")) closeStock(); });
 const showStockBtn = () => { $("stockBtn").classList.toggle("hidden", !stock); if (typeof showVStock === "function") showVStock(); };
@@ -1205,7 +1208,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.57";
+const APPV = "v1.58";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set();
