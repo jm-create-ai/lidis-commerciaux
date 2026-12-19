@@ -25,6 +25,9 @@ const DOSSIER_ADMIN = "1RTOgdaWhUQoVQt9mmb6Cu4NmuwPaB-T1";
 const SHEET_MESSAGES = "14MDMKWNH27y0KEAcOEbE1cp_DRebNoLzUeiDJAVkBFs"; // un document est une « nouveauté » pendant 30 jours après sa mise en ligne
 // Destinataire des signalements de dysfonctionnement envoyés depuis l'app (bouton en bas de l'accueil).
 const SIGNALEMENT = "jmherve@lidis.fr";
+// Service achats prévenu des ruptures signalées depuis l'app, selon l'entrepôt (1 Hautefort, 3 Bordeaux, 6 Montauban).
+const ACHATS = { "1": "achats@lidis.fr", "3": "achatsbordeaux@lidis.fr", "6": "achatsmontauban@lidis.fr" };
+const ENTREPOTS = { "1": "Hautefort", "3": "Bordeaux", "6": "Montauban" };
 
 function doPost(e) {
   try {
@@ -36,6 +39,8 @@ function doPost(e) {
     if (body.action === "fichier") return reponse_(fichierAdmin_(String(body.id || "")));
     if (body.action === "messages") return reponse_({ ok: true, csv: messagesCsv_() });
     if (body.action === "signalement") return reponse_(signalement_(body, email));
+    if (body.action === "rupture") return reponse_(rupture_(body, email));
+    if (body.action === "ruptures") return reponse_(ruptures_(body));
     if (body.action === "dossier") return reponse_(dossierClient_(body.dossier, email));
     if (invite) return reponse_({ ok: true, n: 0 }); // invité : rien n'est enregistré dans le Journal
     const journal = preparer();
@@ -70,6 +75,65 @@ function signalement_(b, email) {
   MailApp.sendEmail({ to: SIGNALEMENT, replyTo: email, name: "App LIDIS",
     subject: "App LIDIS : dysfonctionnement signalé par " + email, htmlBody: html, attachments: pj });
   return { ok: true, sent: true };
+}
+
+/* ---------- Ruptures signalées par les commerciaux ----------
+   Onglet « Ruptures » : un seul signalement ouvert par article et par entrepôt. Le premier commercial déclenche l'e-mail
+   au service achats ; les suivants s'ajoutent (« mon client aussi ») sans nouvel e-mail. Le signalement est clos dès qu'une
+   tablette voit l'article revenu en stock : une nouvelle rupture pourra alors être signalée. */
+function ongletRuptures_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName("Ruptures");
+  if (!sh) {
+    sh = ss.insertSheet("Ruptures");
+    sh.appendRow(["Signalé le", "Entrepôt", "Code", "Désignation", "Signalé par", "Commentaire", "Aussi demandé par", "Nb demandes", "Statut", "Clos le", "Clé"]);
+    sh.setFrozenRows(1); sh.getRange("A:A").setNumberFormat("dd/mm/yyyy hh:mm"); sh.getRange("J:J").setNumberFormat("dd/mm/yyyy hh:mm");
+  }
+  return sh;
+}
+function rupturesOuvertes_(sh) {
+  const v = sh.getDataRange().getValues(), out = [];
+  for (let i = 1; i < v.length; i++) if (v[i][8] === "ouverte") out.push({ row: i + 1, key: String(v[i][10]), wh: String(v[i][1]), code: String(v[i][2]), des: String(v[i][3]),
+    par: String(v[i][4]), le: v[i][0] instanceof Date ? v[i][0].toISOString() : String(v[i][0]), aussi: String(v[i][6] || ""), n: Number(v[i][7]) || 1 });
+  return out;
+}
+const publicRupt_ = r => ({ key: r.key, wh: r.wh, code: r.code, par: r.par, le: r.le, n: r.n, aussi: r.aussi });
+/** Liste des ruptures ouvertes ; clôt au passage celles que la tablette voit revenues en stock (body.retour = clés). */
+function ruptures_(b) {
+  const sh = ongletRuptures_(), verrou = LockService.getScriptLock(); verrou.waitLock(20000);
+  try {
+    const retour = Array.isArray(b.retour) ? b.retour.map(String) : [];
+    let list = rupturesOuvertes_(sh);
+    for (const r of list) if (retour.indexOf(r.key) >= 0) { sh.getRange(r.row, 9, 1, 2).setValues([["close", new Date()]]); }
+    list = list.filter(r => retour.indexOf(r.key) < 0);
+    return { ok: true, ruptures: list.map(publicRupt_) };
+  } finally { verrou.releaseLock(); }
+}
+/** Signalement d'une rupture : e-mail aux achats si c'est le premier, sinon simple ajout du commercial à la demande. */
+function rupture_(b, email) {
+  const wh = String(b.wh || ""), code = String(b.code || "").replace(/^0+/, ""), key = wh + "|" + code;
+  if (!ACHATS[wh] || !code) return { ok: false, error: "rupture incomplète" };
+  const sh = ongletRuptures_(), verrou = LockService.getScriptLock(); verrou.waitLock(20000);
+  try {
+    const r = rupturesOuvertes_(sh).find(x => x.key === key);
+    if (r) {
+      const deja = [r.par].concat(r.aussi ? r.aussi.split(", ") : []).some(e => e.split(" ")[0].toLowerCase() === email.toLowerCase());
+      if (!deja) { const aussi = (r.aussi ? r.aussi + ", " : "") + email + " (" + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM") + ")";
+        sh.getRange(r.row, 7, 1, 2).setValues([[aussi, r.n + 1]]); r.aussi = aussi; r.n++; }
+      return { ok: true, sent: false, deja, rupture: publicRupt_(r) };
+    }
+    const test = !!b.test, des = String(b.des || "").slice(0, 120), com = String(b.commentaire || "").slice(0, 500);
+    const esc = t => String(t).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+    MailApp.sendEmail({ to: test ? email : ACHATS[wh], replyTo: email, name: "App LIDIS",
+      subject: (test ? "[TEST] " : "") + "Rupture signalée – " + ENTREPOTS[wh] + " : " + des + " (" + b.code + ")",
+      htmlBody: `<p><b>${esc(email)}</b> signale une rupture vue dans l'app LIDIS Espace commercial :</p>
+        <p style="font-size:16px"><b>${esc(des)}</b><br>Code ${esc(b.code)} · entrepôt ${ENTREPOTS[wh]}</p>
+        ${com ? `<blockquote style="border-left:3px solid #2b3a7a;margin:0;padding:6px 12px;white-space:pre-wrap">${esc(com)}</blockquote>` : ""}
+        <p style="color:#667;font-size:13px">Les autres commerciaux qui ont aussi la demande s'ajoutent dans l'onglet « Ruptures » du Sheet de suivi, sans nouvel e-mail. Le signalement se clôt seul quand l'article revient en stock.</p>` });
+    const now = new Date();
+    sh.appendRow([now, wh, b.code, des, email, com, "", 1, "ouverte", "", key]);
+    return { ok: true, sent: true, rupture: { key, wh, code: String(b.code), par: email, le: now.toISOString(), n: 1, aussi: "" } };
+  } finally { verrou.releaseLock(); }
 }
 
 /** Liste du dossier d'administration (stock, visuels de bannière), sans les Google Sheets. */
