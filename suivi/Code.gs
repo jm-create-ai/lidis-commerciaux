@@ -26,7 +26,7 @@ const SHEET_MESSAGES = "14MDMKWNH27y0KEAcOEbE1cp_DRebNoLzUeiDJAVkBFs"; // un doc
 // Destinataire des signalements de dysfonctionnement envoyés depuis l'app (bouton en bas de l'accueil).
 const SIGNALEMENT = "jmherve@lidis.fr";
 // Service achats prévenu des ruptures signalées depuis l'app, selon l'entrepôt (1 Hautefort, 3 Bordeaux, 6 Montauban).
-const ACHATS = { "1": "achats@lidis.fr", "3": "achatsbordeaux@lidis.fr", "6": "achatsmontauban@lidis.fr" };
+const ACHATS = { "1": "achat@lidis.fr", "3": "achatbordeaux@lidis.fr", "6": "achatmontauban@lidis.fr" };
 const ENTREPOTS = { "1": "Hautefort", "3": "Bordeaux", "6": "Montauban" };
 
 function doPost(e) {
