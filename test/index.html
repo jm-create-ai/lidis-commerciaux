@@ -58,6 +58,7 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 /* outils */
 .tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:18px 0 4px}
 .lkl{display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow:auto}.lk{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}.lk input{width:22px;height:22px;flex:none}.lk span{display:flex;flex-direction:column}.lk small{color:#667;font-size:13px}.lkin,.lkta{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;font-size:15px}.lkta{resize:vertical}
+.bgadd{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px dashed var(--line);border-radius:12px;cursor:pointer;font-weight:600}.bgpics{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.bgpics span{position:relative}.bgpics img{height:90px;border-radius:8px;border:1px solid var(--line)}.bgpics button{position:absolute;top:-8px;right:-8px;width:26px;height:26px;min-height:0;padding:0;border-radius:50%;font-size:13px}
 .tools input{flex:1 1 260px;min-height:50px;border:1px solid var(--line);border-radius:12px;padding:0 16px;font-size:17px;background:var(--card)}
 .chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .chips button{white-space:nowrap;flex:none}
@@ -295,7 +296,7 @@ body:has(#testBand) .cfoot{padding-bottom:36px}
   <div class="chips" id="chips"></div>
   <div id="shelves"></div>
   <p class="foot" id="foot"></p>
-  <p class="foot out"><span id="who"></span> <button id="logoutBtn" class="linkbtn">Se déconnecter</button></p>
+  <p class="foot out"><span id="who"></span> <button id="logoutBtn" class="linkbtn">Se déconnecter</button> · <button id="bugBtn" class="linkbtn">⚠️ Signaler un dysfonctionnement</button></p>
 </main>
 
 <div class="ov hidden" id="ov" role="dialog" aria-modal="true" aria-labelledby="mt">
