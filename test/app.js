@@ -365,6 +365,8 @@ async function searchText(q) {
     `<div class="hit"><b>${esc(title(h.f.name))}</b> <small>${esc(lab(h.f))}</small><div class="pgs">${h.ps.slice(0, 15).map(n => `<button data-open="${esc(h.f.id)}" data-page="${n}">p. ${n}</button>`).join("")}${h.ps.length > 15 ? `<small>+ ${h.ps.length - 15} pages</small>` : ""}</div></div>`).join("")}</div></section>`
     : (q.length >= 3 ? '<p class="foot">Aucun résultat dans le contenu des documents.</p>' : ""));
 }
+// Choix de l'entrepôt directement dans la section Produits (même réglage que l'écran Stock & DDM)
+document.addEventListener("click", e => { const b = e.target.closest("[data-pwh]"); if (!b) return; ls.set("wh", b.dataset.pwh); const q = $("q").value.trim(); if (q) searchText(q); });
 /* Recherche produit dans tous les catalogues : par code ou par désignation (fichier de stock), avec stock, T6 et pages où il apparaît */
 function productHits(q, tm) {
   if (!stock) return "";
@@ -389,7 +391,7 @@ function productHits(q, tm) {
   const rows = found.map(({ a, w }) => stockRow(a, w.length
     ? `<div class="pgs">${w.slice(0, 6).map(h => h.ps.slice(0, 3).map(n => `<button data-open="${esc(h.f.id)}" data-page="${n}">${esc(title(h.f.name))} · p. ${n}</button>`).join("")).join("")}</div>`
     : `<small class="nocat">Dans aucun catalogue de l'app</small>`)).join("");
-  return `<section class="shelf"><h3>Produits<span>${wh ? "stock " + esc((WH.find(x => x[0] === wh) || [])[1] || "") : "choisissez votre entrepôt dans Stock & DDM pour voir le stock"}</span></h3><div class="list prods">${rows}</div>${arts.length > 8 ? `<p class="foot">${arts.length} articles trouvés, 8 affichés : précisez la recherche.</p>` : ""}</section>`;
+  return `<section class="shelf"><h3>Produits<span>${wh ? "stock de l'entrepôt" : "choisissez votre entrepôt pour voir le stock"}</span></h3><div class="seg pwh" role="group" aria-label="Entrepôt">${WH.map(([k, nm]) => `<button data-pwh="${k}" aria-pressed="${k === wh}">${nm}</button>`).join("")}</div><div class="list prods">${rows}</div>${arts.length > 8 ? `<p class="foot">${arts.length} articles trouvés, 8 affichés : précisez la recherche.</p>` : ""}</section>`;
 }
 
 /* ---------- Google Sheet : message et bannière ---------- */
@@ -1320,7 +1322,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.68";
+const APPV = "v1.69";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];

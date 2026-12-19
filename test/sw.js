@@ -3,7 +3,7 @@
 // La version de test (dossier /test/) a ses propres caches, jamais effacés par la vraie app (et inversement).
 const TEST = /\/test\//.test(self.location.pathname);
 const FAMILY = TEST ? "lidis-test-v" : "lidis-v";
-const VERSION = FAMILY + "1.68";
+const VERSION = FAMILY + "1.69";
 const SHELL = ["./", "index.html", "app.js", "config.js", "manifest.webmanifest",
   "icon-180.png", "icon-192.png", "icon-512.png", "logo-white.svg", "logo.svg", "hello-book.jpg", "hello-catalogue.jpg", "hello-avant.jpg", "fonts/montserrat-latin-500-normal.woff2", "fonts/montserrat-latin-700-normal.woff2", "fonts/montserrat-latin-800-normal.woff2", "vendor/pdf.min.js", "vendor/pdf.worker.min.js"];
 
