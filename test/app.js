@@ -360,9 +360,35 @@ async function searchText(q) {
   }
   hits.sort((a, b) => b.ps.length - a.ps.length);
   const box = $("textHits"); if (!box || seq !== searchSeq) return;
-  box.innerHTML = hits.length ? `<section class="shelf"><h3>Dans le contenu des documents<span>${hits.length} document${hits.length > 1 ? "s" : ""}</span></h3><div class="list">${hits.slice(0, 40).map(h =>
+  box.innerHTML = productHits(q, tm) + (hits.length ? `<section class="shelf"><h3>Dans le contenu des documents<span>${hits.length} document${hits.length > 1 ? "s" : ""}</span></h3><div class="list">${hits.slice(0, 40).map(h =>
     `<div class="hit"><b>${esc(title(h.f.name))}</b> <small>${esc(lab(h.f))}</small><div class="pgs">${h.ps.slice(0, 15).map(n => `<button data-open="${esc(h.f.id)}" data-page="${n}">p. ${n}</button>`).join("")}${h.ps.length > 15 ? `<small>+ ${h.ps.length - 15} pages</small>` : ""}</div></div>`).join("")}</div></section>`
-    : (q.length >= 3 ? '<p class="foot">Aucun résultat dans le contenu des documents.</p>' : "");
+    : (q.length >= 3 ? '<p class="foot">Aucun résultat dans le contenu des documents.</p>' : ""));
+}
+/* Recherche produit dans tous les catalogues : par code ou par désignation (fichier de stock), avec stock, T6 et pages où il apparaît */
+function productHits(q, tm) {
+  if (!stock) return "";
+  const wh = ls.get("wh"), words = nrm(q).trim().split(" ").filter(Boolean), qd = q.replace(/\s/g, "");
+  let list = wh ? stock.w[wh] || [] : [];
+  if (!wh) { const m = new Map(); for (const l of Object.values(stock.w)) for (const a of l) if (!m.has(a[0])) m.set(a[0], a); list = [...m.values()]; }
+  const isCode = /^\d{3,7}$/.test(qd), c0 = qd.replace(/^0+/, "");
+  let arts = isCode ? list.filter(a => a[0].replace(/^0+/, "") === c0) : [];
+  if (!arts.length && isCode && wh) { // code absent de l'entrepôt choisi : on le cherche ailleurs pour au moins montrer où il apparaît
+    for (const l of Object.values(stock.w)) { const x = l.find(a => a[0].replace(/^0+/, "") === c0); if (x) { arts = [[x[0], x[1], x[2], []]]; break; } }
+  }
+  if (!arts.length && words.join("").length >= 3) arts = list.filter(a => { const h = nrm(a[0] + " " + a[1]); return words.every(w => h.includes(w)); });
+  if (!arts.length) return "";
+  const where = a => {
+    const c = a[0].replace(/^0+/, ""); if (c.length < 3) return [];
+    const re = new RegExp("(^|[^\\d,.])0*(" + c + (c.length === 6 ? "|" + c.slice(0, 3) + " " + c.slice(3) : "") + ")(?![\\d,])");
+    const out = [];
+    for (const f of index) { const pages = shown(f) && tm.get(f.id); if (!pages) continue; const ps = []; pages.forEach((t, i) => { if (re.test(t)) ps.push(i + 1); }); if (ps.length) out.push({ f, ps }); }
+    return out;
+  };
+  const found = arts.slice(0, 40).map(a => ({ a, w: where(a) })).sort((x, y) => (y.w.length ? 1 : 0) - (x.w.length ? 1 : 0)).slice(0, 8);
+  const rows = found.map(({ a, w }) => stockRow(a, w.length
+    ? `<div class="pgs">${w.slice(0, 6).map(h => h.ps.slice(0, 3).map(n => `<button data-open="${esc(h.f.id)}" data-page="${n}">${esc(title(h.f.name))} · p. ${n}</button>`).join("")).join("")}</div>`
+    : `<small class="nocat">Dans aucun catalogue de l'app</small>`)).join("");
+  return `<section class="shelf"><h3>Produits<span>${wh ? "stock " + esc((WH.find(x => x[0] === wh) || [])[1] || "") : "choisissez votre entrepôt dans Stock & DDM pour voir le stock"}</span></h3><div class="list prods">${rows}</div>${arts.length > 8 ? `<p class="foot">${arts.length} articles trouvés, 8 affichés : précisez la recherche.</p>` : ""}</section>`;
 }
 
 /* ---------- Google Sheet : message et bannière ---------- */
@@ -972,6 +998,18 @@ async function pageStock() {
   showStockModal(codes, n, false);
   track("stock", vFile, "p. " + n);
 }
+// Ligne produit : seulement le lot à la DDM la plus courte, jamais le stock total (demande de Jean-Marie) + T6
+function stockRow(a, extra = "") {
+  const t0 = today0();
+  const { total, first } = stockOf(a);
+  if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${extra}</div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
+  const d = first ? Math.round((first[0] - t0) / DAY) : null;
+  const p = tarif && tarif[a[0].replace(/^0+/, "")], t6 = p ? `<span class="t6">T6 : ${fmtEur(p)}</span>` : "";
+  const right = first
+    ? `<b class="sq">${fmtQ(first[1])}</b><small>unités à cette DDM</small><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>${t6}`
+    : `<span class="ddm none">DDM non renseignée</span>${t6}`;
+  return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${extra}</div><div class="sv">${right}</div></div>`;
+}
 function showStockModal(codes, n, one) {
   const draw = () => {
     const wh = ls.get("wh"), list = wh ? stock.w[wh] || [] : [], t0 = today0();
@@ -979,15 +1017,7 @@ function showStockModal(codes, n, one) {
     const rows = !wh ? '<p class="foot" style="margin:8px 0">Choisissez votre entrepôt.</p>' : codes.map(c => {
       const a = byCode.get(c);
       if (!a) return `<div class="sr"><div class="sl"><b>Code ${esc(c)}</b><small>Pas référencé dans cet entrepôt</small></div></div>`;
-      // Seulement le lot à la DDM la plus courte, jamais le stock total (demande de Jean-Marie)
-      const { total, first } = stockOf(a);
-      if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
-      const d = first ? Math.round((first[0] - t0) / DAY) : null;
-      const p = tarif && tarif[a[0].replace(/^0+/, "")], t6 = p ? `<span class="t6">T6 : ${fmtEur(p)}</span>` : "";
-      const right = first
-        ? `<b class="sq">${fmtQ(first[1])}</b><small>unités à cette DDM</small><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>${t6}`
-        : `<span class="ddm none">DDM non renseignée</span>${t6}`;
-      return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
+      return stockRow(a);
     }).join("");
     $("mBody").innerHTML = `<div class="seg" id="pWh" role="group" aria-label="Entrepôt">${WH.map(([k, nm]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${nm}</button>`).join("")}</div>
       <p class="sinfo">${wh ? stockInfo() : ""}</p>
@@ -1289,7 +1319,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.66";
+const APPV = "v1.67";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
