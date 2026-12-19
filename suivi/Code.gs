@@ -23,6 +23,8 @@ const NOUVEAU_JOURS = 30;
 const DOSSIER_ADMIN = "1RTOgdaWhUQoVQt9mmb6Cu4NmuwPaB-T1";
 // Google Sheet des messages et de la bannière (lu pour les tablettes qui n'y ont pas accès directement).
 const SHEET_MESSAGES = "14MDMKWNH27y0KEAcOEbE1cp_DRebNoLzUeiDJAVkBFs"; // un document est une « nouveauté » pendant 30 jours après sa mise en ligne
+// Destinataire des signalements de dysfonctionnement envoyés depuis l'app (bouton en bas de l'accueil).
+const SIGNALEMENT = "jmherve@lidis.fr";
 
 function doPost(e) {
   try {
@@ -33,6 +35,7 @@ function doPost(e) {
     if (body.action === "admin") return reponse_({ ok: true, files: listeAdmin_() });
     if (body.action === "fichier") return reponse_(fichierAdmin_(String(body.id || "")));
     if (body.action === "messages") return reponse_({ ok: true, csv: messagesCsv_() });
+    if (body.action === "signalement") return reponse_(signalement_(body, email));
     if (body.action === "dossier") return reponse_(dossierClient_(body.dossier, email));
     if (invite) return reponse_({ ok: true, n: 0 }); // invité : rien n'est enregistré dans le Journal
     const journal = preparer();
@@ -50,6 +53,23 @@ function doPost(e) {
   } catch (err) {
     return reponse_({ ok: false, error: String(err) });
   }
+}
+
+/** Signalement de dysfonctionnement : e-mail à SIGNALEMENT avec le commentaire, les infos techniques et les captures. */
+function signalement_(b, email) {
+  const esc = t => String(t == null ? "" : t).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+  const infos = (Array.isArray(b.infos) ? b.infos : []).slice(0, 30);
+  const pj = (Array.isArray(b.images) ? b.images : []).slice(0, 3).map((u, i) => {
+    const m = String(u).match(/^data:(image\/[a-z]+);base64,(.+)$/);
+    return m ? Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], "capture-" + (i + 1) + ".jpg") : null;
+  }).filter(Boolean);
+  const html = `<p><b>${esc(email)}</b> signale un dysfonctionnement dans l'app LIDIS Espace commercial :</p>
+    <blockquote style="border-left:3px solid #2b3a7a;margin:0;padding:6px 12px;white-space:pre-wrap">${esc(b.texte || "(pas de commentaire)")}</blockquote>
+    <p>${pj.length ? pj.length + " capture(s) jointe(s)." : "Pas de capture jointe."}</p>
+    <table style="border-collapse:collapse;font-size:13px">${infos.map(r => `<tr><td style="padding:3px 10px 3px 0;color:#667;vertical-align:top">${esc(r[0])}</td><td style="padding:3px 0">${esc(r[1])}</td></tr>`).join("")}</table>`;
+  MailApp.sendEmail({ to: SIGNALEMENT, replyTo: email, name: "App LIDIS",
+    subject: "App LIDIS : dysfonctionnement signalé par " + email, htmlBody: html, attachments: pj });
+  return { ok: true, sent: true };
 }
 
 /** Liste du dossier d'administration (stock, visuels de bannière), sans les Google Sheets. */

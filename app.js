@@ -1287,17 +1287,82 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.65";
+const APPV = "v1.66";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
-const errSeen = new Set();
+const errSeen = new Set(); const lastErrs = [];
 function reportError(where, e) {
   const msg = String((e && (e.message || e.reason && e.reason.message)) || e || "erreur").slice(0, 120);
   const key = where + "|" + msg; if (errSeen.has(key) || errSeen.size > 20) return; errSeen.add(key);
   track("erreur", null, `${where} : ${msg} (${sysInfo}, ${APPV})`);
+  lastErrs.push(new Date().toLocaleTimeString("fr-FR") + " " + where + " : " + msg); if (lastErrs.length > 8) lastErrs.shift();
 }
 window.addEventListener("error", e => { if (e.message) reportError("App", e.message + (e.filename ? " @" + e.filename.split("/").pop() + ":" + e.lineno : "")); });
 window.addEventListener("unhandledrejection", e => reportError("App", e.reason));
+
+/* ---------- Signaler un dysfonctionnement : commentaire + captures, envoyés par e-mail via le script de suivi ---------- */
+function bugContext() {
+  let last = null; try { last = JSON.parse(ls.get("last") || "null"); } catch (e) {}
+  const lf = last && index.find(f => f.id === last.id);
+  const t6n = tarif ? Object.keys(tarif).length : 0;
+  return [
+    ["Commercial", ls.get("email") || "?"],
+    ["Version", APPV + (TEST ? " (TEST)" : "")],
+    ["Appareil", sysInfo + " · écran " + screen.width + "×" + screen.height + " · " + (isDesktop() ? "mode ordinateur" : "mode tablette/téléphone") + " · " + (navigator.onLine ? "en ligne" : "hors ligne")],
+    ["Écran", bugFrom || "accueil"],
+    ["Dernier document", lf ? title(lf.name) + " (p. " + (last.page || 1) + ")" : "—"],
+    ["Documents", have.size + " / " + index.length + " dans la tablette"],
+    ["Dernière mise à jour", ls.get("lastSync") ? new Date(+ls.get("lastSync")).toLocaleString("fr-FR") : "?"],
+    ["Stock", stock ? "du " + new Date(stock.at).toLocaleDateString("fr-FR") : (ls.get("stockState") || "non chargé")],
+    ["T6", t6n ? t6n + " prix" : (ls.get("tarifState") || "non chargé")],
+    ["Dossier admin", ls.get("adminState") || "?"],
+    ["Erreurs récentes", lastErrs.length ? lastErrs.join(" | ") : "aucune"],
+    ["Navigateur", navigator.userAgent]
+  ];
+}
+let bugFrom = "";
+async function shrinkImg(file) {
+  const img = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const cv = document.createElement("canvas"); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+  cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+  return cv.toDataURL("image/jpeg", 0.82);
+}
+function bugMenu() {
+  const pics = [];
+  $("mt").textContent = "Signaler un dysfonctionnement";
+  $("mBody").innerHTML = `<p class="foot" style="margin:0 0 8px">Décrivez ce qui ne va pas. Votre nom, la version de l'app, la tablette et l'écran utilisé sont joints automatiquement.</p>
+    <textarea id="bgTx" class="lkta" rows="5" placeholder="Ex. : le prix T6 n'apparaît pas sur le catalogue Boissons, page 4."></textarea>
+    <h3 class="shh">Captures d'écran <small>(facultatif, 3 maximum)</small></h3>
+    <div class="shopts"><label class="bgadd"><input type="file" id="bgFile" accept="image/*" multiple hidden>📎 Ajouter une capture</label></div>
+    <div id="bgPics" class="bgpics"></div>
+    <details class="more"><summary>Informations jointes</summary><p class="foot" style="word-break:break-word">${bugContext().map(([k, v]) => `<b>${esc(k)}</b> : ${esc(v)}`).join("<br>")}</p></details>
+    <div class="shopts"><button class="primary" id="bgSend">Envoyer le signalement</button></div>
+    <p id="bgMsg" class="shmsg"></p>`;
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); document.querySelector(".modal").scrollTop = 0;
+  $("ok").textContent = "Fermer";
+  $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  const msg = t => { $("bgMsg").textContent = t; };
+  const show = () => { $("bgPics").innerHTML = pics.map((u, i) => `<span><img src="${u}" alt=""><button data-rm="${i}" aria-label="Retirer">✕</button></span>`).join(""); };
+  $("bgPics").onclick = e => { const b = e.target.closest("[data-rm]"); if (b) { pics.splice(+b.dataset.rm, 1); show(); } };
+  $("bgFile").onchange = async () => {
+    for (const f of [...$("bgFile").files].slice(0, 3 - pics.length)) { try { pics.push(await shrinkImg(f)); } catch (e) { msg("Image illisible : " + f.name); } }
+    $("bgFile").value = ""; show();
+  };
+  $("bgSend").onclick = async () => {
+    const tx = $("bgTx").value.trim();
+    if (!tx && !pics.length) return msg("Décrivez le problème ou ajoutez une capture.");
+    if (!navigator.onLine) return msg("Pas de réseau : réessayez dès que la tablette est connectée.");
+    $("bgSend").disabled = true; msg("Envoi…");
+    try {
+      await getToken();
+      const j = await viaScript("signalement", { texte: tx, infos: bugContext(), images: pics });
+      if (!j.sent) throw new Error("script de suivi à mettre à jour");
+      track("signalement", null, tx.slice(0, 80));
+      msg("Merci, votre signalement a bien été envoyé."); $("bgSend").textContent = "Envoyé ✓";
+    } catch (e) { $("bgSend").disabled = false; msg("Envoi impossible (" + (e.message || "erreur") + "). Réessayez plus tard."); }
+  };
+}
+$("bugBtn").onclick = () => { bugFrom = "accueil" + (cat !== "all" ? " › " + cat : "") + ($("q").value.trim() ? " › recherche « " + $("q").value.trim() + " »" : ""); bugMenu(); };
 
 /* ---------- déconnexion : rend la tablette à zéro (changement d'utilisateur, remise à plat) ---------- */
 function wipeDb() {
