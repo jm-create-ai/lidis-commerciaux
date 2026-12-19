@@ -189,6 +189,7 @@ async function sync() {
     else ls.set("stockState", stock ? "" : "Stock : aucun fichier trouvé dans le dossier d'administration.");
     // Prix fond de rayon (T6) : le fichier « …tarif…csv » le plus récent du dossier d'administration
     const tarifF = all.filter(f => f.admin && /tarif/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
+    try { await syncRuptures(); } catch (e) { reportError("Ruptures", e); }
     if (tarifF) { try { await loadTarif(tarifF); ls.set("tarifState", ""); } catch (e) { reportError("Tarif", e); ls.set("tarifState", "T6 illisible (" + (e.message || "erreur") + ")."); } }
     else ls.set("tarifState", "T6 : aucun fichier « tarif » trouvé.");
     showStockBtn();
@@ -373,7 +374,7 @@ function productHits(q, tm) {
   const isCode = /^\d{3,7}$/.test(qd), c0 = qd.replace(/^0+/, "");
   let arts = isCode ? list.filter(a => a[0].replace(/^0+/, "") === c0) : [];
   if (!arts.length && isCode && wh) { // code absent de l'entrepôt choisi : on le cherche ailleurs pour au moins montrer où il apparaît
-    for (const l of Object.values(stock.w)) { const x = l.find(a => a[0].replace(/^0+/, "") === c0); if (x) { arts = [[x[0], x[1], x[2], []]]; break; } }
+    for (const l of Object.values(stock.w)) { const x = l.find(a => a[0].replace(/^0+/, "") === c0); if (x) { const y = [x[0], x[1], x[2], []]; y.ailleurs = true; arts = [y]; break; } }
   }
   if (!arts.length && words.join("").length >= 3) arts = list.filter(a => { const h = nrm(a[0] + " " + a[1]); return words.every(w => h.includes(w)); });
   if (!arts.length) return "";
@@ -1002,7 +1003,7 @@ async function pageStock() {
 function stockRow(a, extra = "") {
   const t0 = today0();
   const { total, first } = stockOf(a);
-  if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${extra}</div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
+  if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${extra}${a.ailleurs ? "" : ruptBox(a, ls.get("wh"))}</div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
   const d = first ? Math.round((first[0] - t0) / DAY) : null;
   const p = tarif && tarif[a[0].replace(/^0+/, "")], t6 = p ? `<span class="t6">T6 : ${fmtEur(p)}</span>` : "";
   const right = first
@@ -1213,7 +1214,7 @@ function renderStock() {
     const right = total > 0
       ? `<b class="sq">${fmtQ(total)}</b><small>unités</small>${first ? `<span class="ddm${days <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>` : `<span class="ddm none">DDM non renseignée</span>`}`
       : `<span class="rupt">Rupture</span>`;
-    return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small></div><div class="sv">${right}</div></div>`;
+    return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${total > 0 ? "" : ruptBox(a, wh)}</div><div class="sv">${right}</div></div>`;
   }).join("") + (hits.length > MAX ? `<p class="foot">${hits.length} articles trouvés, ${MAX} affichés : précisez la recherche.</p>` : "");
 }
 /* Prix fond de rayon T6 HT, par code article (colonnes « Code Article » et « T6 HT » de l'export des tarifs) */
@@ -1319,7 +1320,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.67";
+const APPV = "v1.68";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1331,6 +1332,51 @@ function reportError(where, e) {
 }
 window.addEventListener("error", e => { if (e.message) reportError("App", e.message + (e.filename ? " @" + e.filename.split("/").pop() + ":" + e.lineno : "")); });
 window.addEventListener("unhandledrejection", e => reportError("App", e.reason));
+
+/* ---------- Ruptures : signalées une seule fois au service achats de l'entrepôt ; les commerciaux suivants ajoutent « mon client aussi » ---------- */
+let rupts = {}; try { rupts = JSON.parse(ls.get("rupts") || "{}"); } catch (e) {}
+const ruptKey = (wh, code) => wh + "|" + String(code).replace(/^0+/, "");
+const ruptSave = list => { rupts = {}; for (const r of list) rupts[r.key] = r; ls.set("rupts", JSON.stringify(rupts)); };
+async function syncRuptures() {
+  if (!C.trackUrl || !stock) return;
+  // Signalements dont l'article est revenu en stock : la tablette demande leur clôture
+  const retour = Object.values(rupts).filter(r => { const a = (stock.w[r.wh] || []).find(x => x[0].replace(/^0+/, "") === r.code.replace(/^0+/, "")); return a && stockOf(a).total > 0; }).map(r => r.key);
+  const j = await viaScript("ruptures", { retour });
+  if (Array.isArray(j.ruptures)) ruptSave(j.ruptures);
+}
+const who = e => String(e || "").split("@")[0];
+function ruptBox(a, wh) {
+  if (!wh || !C.trackUrl) return "";
+  const r = rupts[ruptKey(wh, a[0])], me = (ls.get("email") || "").toLowerCase();
+  const inner = r
+    ? `<span class="rinfo">Rupture signalée aux achats par ${esc(who(r.par))} le ${esc(new Date(r.le).toLocaleDateString("fr-FR"))}${r.n > 1 ? ` · ${r.n} demandes` : ""}</span>`
+      + ((r.par.toLowerCase() === me || (r.aussi || "").toLowerCase().includes(me + " ")) ? `<span class="rinfo ok">Vous êtes compté dans la demande ✓</span>` : `<button class="rbtn" data-rplus>Mon client aussi</button>`)
+    : `<button class="rbtn" data-rsig>Signaler la rupture aux achats</button>`;
+  return `<div class="rbox" data-rk="${esc(ruptKey(wh, a[0]))}" data-code="${esc(a[0])}" data-des="${esc(a[1])}">${inner}</div>`;
+}
+async function ruptSend(box, commentaire) {
+  const [wh] = box.dataset.rk.split("|");
+  const st = t => { let m = box.querySelector(".rmsg"); if (!m) { m = document.createElement("span"); m.className = "rmsg"; box.appendChild(m); } m.textContent = t; };
+  if (!navigator.onLine) return st("Pas de réseau : réessayez dès que la tablette est connectée.");
+  box.querySelectorAll("button").forEach(b => b.disabled = true); st("Envoi…");
+  try {
+    await getToken();
+    const j = await viaScript("rupture", { wh, code: box.dataset.code, des: box.dataset.des, commentaire, test: TEST });
+    if (!j.rupture) throw new Error("script de suivi à mettre à jour");
+    rupts[j.rupture.key] = j.rupture; ls.set("rupts", JSON.stringify(rupts));
+    track("rupture", null, box.dataset.des + " (" + box.dataset.code + ")" + (j.sent ? " signalée" : " +1"));
+    const a = [box.dataset.code, box.dataset.des];
+    box.outerHTML = ruptBox(a, wh).replace("</div>", `<span class="rmsg">${j.sent ? "Merci : le service achats " + esc((WH.find(w => w[0] === wh) || [])[1] || "") + " est prévenu." : j.deja ? "Déjà compté." : "Merci : votre demande est ajoutée, sans nouvel e-mail."}</span></div>`);
+  } catch (e) { box.querySelectorAll("button").forEach(b => b.disabled = false); st("Envoi impossible (" + (e.message || "erreur") + ")."); }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest(".rbox button"); if (!b) return;
+  e.stopPropagation(); const box = b.closest(".rbox");
+  if (b.hasAttribute("data-rplus")) return ruptSend(box, "");
+  if (b.hasAttribute("data-rsig")) { box.innerHTML = `<textarea class="lkta rcom" rows="2" placeholder="Commentaire facultatif : client, quantité demandée…"></textarea><button class="rbtn primary" data-rgo>Envoyer aux achats</button><button class="rbtn" data-rno>Annuler</button>`; box.querySelector("textarea").focus(); return; }
+  if (b.hasAttribute("data-rgo")) return ruptSend(box, box.querySelector("textarea").value.trim());
+  if (b.hasAttribute("data-rno")) box.outerHTML = ruptBox([box.dataset.code, box.dataset.des], box.dataset.rk.split("|")[0]);
+}, true);
 
 /* ---------- Signaler un dysfonctionnement : commentaire + captures, envoyés par e-mail via le script de suivi ---------- */
 function bugContext() {
