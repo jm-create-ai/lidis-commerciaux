@@ -991,9 +991,12 @@ async function productTap(cx, cy) {
   const r = pgEl.getBoundingClientRect(), fx = (cx - r.left) / r.width, fy = (cy - r.top) / r.height, n = +pgEl.dataset.p;
   try {
     const codes = await pageCodePos(n); if (!codes.length) return;
-    // Le code est imprimé sous ou à côté de la photo : on prend le plus proche, en comptant moins l'écart vertical
-    let best = null, bd = Infinity;
-    for (const o of codes) { const d = Math.hypot((o.x - fx) * 1.4, (o.y - fy) * 0.8); if (d < bd) { bd = d; best = o; } }
+    // Le code est imprimé SOUS la photo du produit : on cherche d'abord l'étiquette la plus proche en dessous du doigt
+    // (une étiquette au-dessus appartient au produit du dessus : toucher le haut du Fanta ne doit pas donner le Coca du rang au-dessus).
+    // Si rien en dessous (mise en page différente), on revient au plus proche dans toutes les directions.
+    const pick = list => { let best = null, bd = Infinity; for (const o of list) { const d = Math.hypot((o.x - fx) * 1.4, (o.y - fy) * 0.8); if (d < bd) { bd = d; best = o; } } return [best, bd]; };
+    let [best, bd] = pick(codes.filter(o => o.y >= fy - 0.012));
+    if (!best || bd > 0.3) [best, bd] = pick(codes);
     if (!best || bd > 0.3) return;
     showStockModal([best.c], n, true);
     track("stock", vFile, "p. " + n + " · " + best.c);
@@ -1326,7 +1329,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.71";
+const APPV = "v1.72";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
