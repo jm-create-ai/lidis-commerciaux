@@ -454,7 +454,8 @@ function render() {
   const q = $("q").value.trim(), nq = nrm(q);
   const all = index.filter(f => shown(f));
   const list = all.filter(f => (cat === "all" || f.cat === cat) && (!nq || nrm(f.name + " " + f.group + " " + lab(f)).includes(nq)));
-  let top = "";
+  let top = q ? `<button class="qback" data-qback>‹ Retour aux catalogues</button>` : "";
+  $("qClear").classList.toggle("hidden", !q);
   if (!q && cat === "all") {
     let last = null; try { last = JSON.parse(ls.get("last") || "null"); } catch (e) {}
     const lf = last && index.find(f => f.id === last.id && have.has(f.id));
@@ -473,7 +474,7 @@ function render() {
     } else inner = `<div class="grid">${g.map(tile).join("")}</div>`;
     return `<section class="shelf feat-${c.cat === "destockage" ? 1 : 0}"><h3>${esc(c.label)}<span>${g.length} document${g.length > 1 ? "s" : ""}</span></h3>${inner}</section>`;
   }).join("");
-  const none = !list.length ? `<div class="empty">${index.length ? (q ? "Aucun titre ne correspond." : "Aucun document.") : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>` : "";
+  const none = !list.length ? (q && index.length ? '<p class="foot">Aucun titre de catalogue ne correspond.</p>' : `<div class="empty">${index.length ? "Aucun document." : "Aucun document téléchargé. Touchez Mettre à jour en Wi-Fi."}</div>`) : "";
   $("shelves").innerHTML = top + body + none + '<div id="textHits"></div>';
   if (nq.length >= 3) { $("textHits").innerHTML = '<p class="foot">Recherche dans le contenu…</p>'; searchText(q); }
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
@@ -486,6 +487,10 @@ function render() {
 }
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
 let qt; $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(render, 250); });
+// Quitter la recherche : croix dans le champ ou « Retour aux catalogues » en tête des résultats
+function clearSearch() { $("q").value = ""; cat = "all"; $("q").blur(); render(); scrollTo({ top: 0, behavior: "smooth" }); }
+$("qClear").onclick = clearSearch;
+document.addEventListener("click", e => { if (e.target.closest("[data-qback]")) clearSearch(); });
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-open]"); if (b) openDoc(b.dataset.open, +b.dataset.page || 1);
 });
@@ -1320,7 +1325,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.69";
+const APPV = "v1.70";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
