@@ -202,6 +202,19 @@ body.onboard .bar{display:none}
 .pg{margin:0 auto 10px;background:#fff;position:relative;box-shadow:0 2px 10px rgba(0,0,0,.35)}
 .pg canvas,.pg img{display:block;width:100%;height:100%}
 .pg .n{position:absolute;inset:0;display:grid;place-items:center;color:#999;font-size:14px}
+.pages.flip{scroll-snap-type:x mandatory;overscroll-behavior-x:contain}
+.pages.flip.zoomed{scroll-snap-type:none}
+.flip #pgw{display:flex;min-height:100%;padding:0}
+.flip .sh{position:relative;flex:0 0 auto;display:flex;scroll-snap-align:center;scroll-snap-stop:always}
+.flip .shi{display:flex;flex:1;backface-visibility:hidden;will-change:transform}
+.flip .pg{margin:auto 0}
+.flip .pg:first-child{margin-left:auto}.flip .pg:last-child{margin-right:auto}
+.flip .dbl .pg::after{content:"";position:absolute;top:0;bottom:0;width:22px;pointer-events:none}
+.flip .dbl .pg:first-child::after{right:0;background:linear-gradient(to left,rgba(0,0,0,.18),transparent)}
+.flip .dbl .pg:last-child::after{left:0;background:linear-gradient(to right,rgba(0,0,0,.18),transparent)}
+.vnav{display:none;position:absolute;top:50%;margin-top:-28px;z-index:3;width:30px;min-width:0;height:56px;padding:0;border:0;border-radius:8px;background:rgba(15,23,51,.35);color:#fff;font-size:30px;line-height:1}
+.viewer.flipm .vnav{display:block}.viewer .vnav.off{display:none}
+#vPrev{left:2px}#vNext{right:2px}
 </style>
 </head>
 <body>
@@ -286,10 +299,13 @@ body.onboard .bar{display:none}
     <span id="vInfo"></span>
     <button id="vStock" class="hidden" aria-label="Stock et DDM des produits de cette page">Stock</button>
     <button id="vShare" aria-label="Partager le catalogue ou la page">Partager</button>
+    <button id="vMode" aria-label="Feuilleter le catalogue page par page">📖<span> Feuilleter</span></button>
     <button id="zOut" aria-label="Dézoomer">−</button>
     <button id="zIn" aria-label="Zoomer">+</button>
   </div>
   <div class="pages" id="pages"></div>
+  <button id="vPrev" class="vnav" aria-label="Page précédente">‹</button>
+  <button id="vNext" class="vnav" aria-label="Page suivante">›</button>
 </div>
 
 <script src="config.js"></script>

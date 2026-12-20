@@ -581,7 +581,7 @@ const pgs = () => { const w = $("pgw"); return w ? w.querySelectorAll(".pg") : [
 /* Mode « Feuilleter » (façon Calaméo) : une page par écran, on tourne les pages d'un glissement du doigt
    (ou avec les flèches ‹ ›). Tablette à l'horizontale : deux pages côte à côte, comme un catalogue ouvert.
    Mode « Défiler » : les pages les unes sous les autres, comme avant. Le choix est gardé dans la tablette. */
-let vFlip = ls.get("flip") !== "0";
+let vFlip = ls.get("flip") === "1"; // « Défiler » par défaut ; chaque commercial peut choisir « Feuilleter »
 const pgMid = el => vFlip ? el.closest(".sh").offsetLeft + el.offsetLeft + el.offsetWidth / 2 : el.offsetTop + el.offsetHeight / 2;
 const viewMid = box => vFlip ? box.scrollLeft + box.clientWidth / 2 : box.scrollTop + box.clientHeight / 2;
 const sheets = () => { const w = $("pgw"); return w && vFlip ? w.children : []; };
@@ -1402,7 +1402,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.75";
+const APPV = "v1.76";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
