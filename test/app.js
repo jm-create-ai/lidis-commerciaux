@@ -455,9 +455,10 @@ function render() {
   computeOld(); renderChips(); renderBanner();
   const q = $("q").value.trim(), nq = nrm(q);
   const all = index.filter(f => shown(f));
-  const list = all.filter(f => (cat === "all" || f.cat === cat) && (!nq || nrm(f.name + " " + f.group + " " + lab(f)).includes(nq)));
+  const list = all.filter(f => (q || cat === "all" || f.cat === cat) && (!nq || nrm(f.name + " " + f.group + " " + lab(f)).includes(nq)));
   let top = q ? `<button class="qback" data-qback>‹ Retour aux catalogues</button>` : "";
   $("qClear").classList.toggle("hidden", !q);
+  document.body.classList.toggle("searching", !!q); // pendant une recherche : rubriques, Nouveautés, Stock, liens et bannière masqués
   if (!q && cat === "all") {
     let last = null; try { last = JSON.parse(ls.get("last") || "null"); } catch (e) {}
     const lf = last && index.find(f => f.id === last.id && have.has(f.id));
@@ -1327,7 +1328,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.70";
+const APPV = "v1.71";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
