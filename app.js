@@ -1074,13 +1074,13 @@ async function pageStock() {
 // Ligne produit : seulement le lot à la DDM la plus courte, jamais le stock total (demande de Jean-Marie) + T6
 function stockRow(a, extra = "") {
   const t0 = today0();
-  const { total, first } = stockOf(a);
+  const { total, first } = stockOf(a); // sans DDM : on affiche le stock total (pas de lot daté à isoler)
   if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${extra}${a.ailleurs ? "" : ruptBox(a, ls.get("wh"))}</div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
   const d = first ? Math.round((first[0] - t0) / DAY) : null;
   const p = tarif && tarif[a[0].replace(/^0+/, "")], t6 = p ? `<span class="t6">T6 : ${fmtEur(p)}</span>` : "";
   const right = first
     ? `<b class="sq">${fmtQ(first[1])}</b><small>unités à cette DDM</small><span class="ddm${d <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>${t6}`
-    : `<span class="ddm none">DDM non renseignée</span>${t6}`;
+    : `<b class="sq">${fmtQ(total)}</b><small>unités</small><span class="ddm none">DDM non renseignée</span>${t6}`;
   return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${extra}</div><div class="sv">${right}</div></div>`;
 }
 function showStockModal(codes, n, one) {
@@ -1400,7 +1400,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.0";
+const APPV = "v2.1";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
