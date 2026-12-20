@@ -555,8 +555,9 @@ async function openDoc(id, page = 1) {
   ls.set("last", JSON.stringify({ id, page }));
   $("viewer").classList.remove("hidden"); $("vTitle").textContent = title(f.name); $("pages").innerHTML = '<p style="color:#fff;text-align:center">Ouverture…</p>';
   document.body.style.overflow = "hidden"; vZoom = 1; history.pushState({ v: 1 }, "");
+  $("viewer").classList.remove("flipm"); $("pages").classList.remove("flip", "zoomed");
   if (f.mime.startsWith("image/")) { vUrl = URL.createObjectURL(blob); $("pages").innerHTML = `<img src="${vUrl}" alt="" style="display:block;max-width:100%;margin:auto">`; $("vInfo").textContent = ""; return; }
-  const goStart = () => { if (vStart > 1) { const el = pgs()[vStart - 1]; if (el) $("pages").scrollTop = el.offsetTop; } showPage(); };
+  const goStart = () => { if (vStart > 1 || vFlip) goPage(vStart, true); showPage(); };
   // Document déjà ouvert une fois : on affiche tout de suite les pages gardées en cache, pendant que le PDF se charge
   const info = pInfo()[id], known = info && info.m === f.md5;
   if (known) { vNum = info.n; vRatio = info.r; layout(); goStart(); }
@@ -574,19 +575,73 @@ async function openDoc(id, page = 1) {
 const pInfo = () => { try { return JSON.parse(ls.get("pinfo") || "{}"); } catch (e) { return {}; } };
 function savePInfo(id, m, n, r) { const o = pInfo(); o[id] = { m, n, r }; ls.set("pinfo", JSON.stringify(o)); }
 // Les pages sont dans un conteneur #pgw, que le geste de zoom agrandit en direct avant le nouveau rendu.
-const pgs = () => { const w = $("pgw"); return w ? w.children : []; };
+const pgs = () => { const w = $("pgw"); return w ? w.querySelectorAll(".pg") : []; };
+/* Mode « Feuilleter » (façon Calaméo) : une page par écran, on tourne les pages d'un glissement du doigt
+   (ou avec les flèches ‹ ›). Tablette à l'horizontale : deux pages côte à côte, comme un catalogue ouvert.
+   Mode « Défiler » : les pages les unes sous les autres, comme avant. Le choix est gardé dans la tablette. */
+let vFlip = ls.get("flip") === "1"; // « Défiler » par défaut ; chaque commercial peut choisir « Feuilleter »
+const pgMid = el => vFlip ? el.closest(".sh").offsetLeft + el.offsetLeft + el.offsetWidth / 2 : el.offsetTop + el.offsetHeight / 2;
+const viewMid = box => vFlip ? box.scrollLeft + box.clientWidth / 2 : box.scrollTop + box.clientHeight / 2;
+const sheets = () => { const w = $("pgw"); return w && vFlip ? w.children : []; };
 function layout() {
   if (!vNum) return;
-  const box = $("pages"), w = Math.min(box.clientWidth - 20, 1100) * vZoom, keepTop = box.scrollTop / Math.max(1, box.scrollHeight);
+  const box = $("pages"), keepTop = box.scrollTop / Math.max(1, box.scrollHeight);
   if (vObs) vObs.disconnect(); vRendered.clear(); vGen++;
-  box.innerHTML = `<div id="pgw">${Array.from({ length: vNum }, (_, i) => `<div class="pg" data-p="${i + 1}" style="width:${w}px;height:${Math.round(w * vRatio)}px"><span class="n">${i + 1}</span></div>`).join("")}</div>`;
-  box.scrollTop = keepTop * box.scrollHeight;
-  vWant.clear(); vMiss.clear();
+  box.classList.toggle("flip", vFlip); box.classList.toggle("zoomed", vZoom > 1.01); $("viewer").classList.toggle("flipm", vFlip);
+  $("vMode").innerHTML = vFlip ? "⇅<span> Défiler</span>" : "📖<span> Feuilleter</span>";
+  $("vMode").setAttribute("aria-label", vFlip ? "Lire en faisant défiler les pages" : "Feuilleter le catalogue page par page");
+  const pg = (n, w) => `<div class="pg" data-p="${n}" style="width:${w}px;height:${Math.round(w * vRatio)}px"><span class="n">${n}</span></div>`;
+  if (vFlip) {
+    const bw = box.clientWidth, bh = box.clientHeight - 20;
+    // Deux pages côte à côte si l'écran est en largeur et que les pages sont plus hautes que larges
+    const spread = vNum > 2 && vRatio > 1 && bw > bh * 1.15;
+    const w = Math.max(120, Math.min(spread ? (bw - 30) / 2 : bw - 20, bh / vRatio, 1100)) * vZoom;
+    const groups = []; if (spread) { groups.push([1]); for (let n = 2; n <= vNum; n += 2) groups.push(n + 1 <= vNum ? [n, n + 1] : [n]); } else for (let n = 1; n <= vNum; n++) groups.push([n]);
+    box.innerHTML = `<div id="pgw">${groups.map((g, i) => `<div class="sh${g.length > 1 ? " dbl" : ""}" data-s="${i}" style="min-width:${bw}px"><div class="shi">${g.map(n => pg(n, w)).join("")}</div></div>`).join("")}</div>`;
+    goPage(vCur, true);
+  } else {
+    const w = Math.min(box.clientWidth - 20, 1100) * vZoom;
+    box.innerHTML = `<div id="pgw">${Array.from({ length: vNum }, (_, i) => pg(i + 1, w)).join("")}</div>`;
+    box.scrollTop = keepTop * box.scrollHeight;
+  }
+  vWant.clear(); vMiss.clear(); turnFx(); navState();
   vObs = new IntersectionObserver(es => {
     for (const e of es) { const n = +e.target.dataset.p; if (e.isIntersecting) vWant.add(n); else vWant.delete(n); }
     schedule();
-  }, { root: box, rootMargin: "2400px 400px" });
+  }, { root: box, rootMargin: vFlip ? "400px 1600px" : "2400px 400px" });
   for (const el of pgs()) vObs.observe(el);
+}
+// Va à la page n (feuilleter : la double page qui la contient)
+function goPage(n, now) {
+  const box = $("pages"), el = pgs()[Math.max(1, Math.min(vNum, n)) - 1]; if (!el) return;
+  if (!vFlip) { box.scrollTop = el.offsetTop; return; }
+  const sh = el.closest(".sh"), left = sh.offsetLeft + Math.max(0, (sh.offsetWidth - box.clientWidth) / 2);
+  if (now) box.scrollLeft = left; else box.scrollTo({ left, behavior: "smooth" });
+}
+// Page suivante / précédente (d = +1 ou -1)
+function turn(d) {
+  if (!vNum) return;
+  if (!vFlip) { const box = $("pages"); box.scrollBy({ top: d * box.clientHeight * 0.9, behavior: "smooth" }); return; }
+  const list = [...sheets()], i = list.findIndex(sh => [...sh.querySelectorAll(".pg")].some(p => +p.dataset.p === vCur));
+  const sh = list[Math.max(0, Math.min(list.length - 1, i + d))]; if (sh) goPage(+sh.querySelector(".pg").dataset.p);
+}
+// Effet de page qui tourne pendant le glissement (en 3D, sans toucher aux pages au repos)
+let fxRaf = 0;
+function turnFx() {
+  fxRaf = 0;
+  const box = $("pages"), bw = box.clientWidth;
+  for (const sh0 of sheets()) {
+    const d = vZoom > 1.01 ? 0 : (sh0.offsetLeft - box.scrollLeft) / Math.max(1, bw), sh = sh0.firstElementChild; // l'intérieur bouge, pas la cible d'aimantation
+    if (Math.abs(d) < 0.003 || Math.abs(d) > 1.2) { if (sh.style.transform) { sh.style.transform = ""; sh.style.opacity = ""; } continue; }
+    sh.style.transformOrigin = d > 0 ? "left center" : "right center";
+    sh.style.transform = `perspective(1400px) rotateY(${(-d * 28).toFixed(2)}deg) scale(${(1 - Math.abs(d) * 0.06).toFixed(3)})`;
+    sh.style.opacity = (1 - Math.abs(d) * 0.35).toFixed(3);
+  }
+}
+function navState() {
+  $("vPrev").classList.toggle("off", vCur <= 1);
+  const last = sheets().length ? +[...sheets()].pop().querySelector(".pg").dataset.p : vNum;
+  $("vNext").classList.toggle("off", vCur >= last);
 }
 // Zoom sur un point de l'écran (x, y dans la zone de lecture) : ce point reste sous le doigt.
 function zoomTo(z, x, y) {
@@ -634,7 +689,13 @@ function zoomTo(z, x, y) {
   box.addEventListener("click", e => { if (Date.now() - (box._touch || 0) > 800 && vStockOk()) productTap(e.clientX, e.clientY); });
   // Pincement du pavé tactile sur ordinateur (Ctrl + molette)
   let wz = null;
+  let wt = 0;
   box.addEventListener("wheel", e => {
+    if (!e.ctrlKey && vFlip && vNum && vZoom <= 1.01) {
+      const dv = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; e.preventDefault();
+      if (Math.abs(dv) > 4 && Date.now() - wt > 450) { wt = Date.now(); turn(dv > 0 ? 1 : -1); }
+      return;
+    }
     if (!e.ctrlKey || !vDoc) return;
     e.preventDefault();
     const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
@@ -670,13 +731,13 @@ function pageToCache(n, w, cv, key) {
 const vWant = new Set(), vMiss = new Set(); let vBusy = false, vGen = 0;
 function schedule() {
   if (vBusy || !vNum) return;
-  const box = $("pages"), mid = box.scrollTop + box.clientHeight / 2, list = pgs(), hd = (window.devicePixelRatio || 1) > 1.1;
+  const box = $("pages"), mid = viewMid(box), span = vFlip ? box.clientWidth : box.clientHeight, list = pgs(), hd = (window.devicePixelRatio || 1) > 1.1;
   let best = 0, bq = 0, bd = Infinity;
   for (const n of vWant) {
     const q = vRendered.get(n) || 0, target = hd ? 2 : 1; if (q >= target) continue;
     if (!vDoc && vMiss.has(n)) continue; // pas en cache : attend le chargement du PDF
     const el = list[n - 1]; if (!el) continue;
-    const d = Math.abs(el.offsetTop + el.offsetHeight / 2 - mid) + (q ? box.clientHeight : 0);
+    const d = Math.abs(pgMid(el) - mid) + (q ? span : 0);
     if (d < bd) { bd = d; best = n; bq = q + 1; }
   }
   if (best) drawPage(best, bq);
@@ -776,17 +837,19 @@ async function prewarm(deep = false) {
 function trimPages() {
   const keep = vZoom > 1.5 ? 4 : 10;
   if (vRendered.size <= keep) return;
-  const box = $("pages"), mid = box.scrollTop + box.clientHeight / 2, list = pgs();
-  const far = [...vRendered.keys()].filter(k => !vWant.has(k)).map(k => [k, list[k - 1]]).filter(x => x[1]).sort((a, b) => Math.abs(b[1].offsetTop - mid) - Math.abs(a[1].offsetTop - mid));
+  const box = $("pages"), mid = viewMid(box), list = pgs();
+  const far = [...vRendered.keys()].filter(k => !vWant.has(k)).map(k => [k, list[k - 1]]).filter(x => x[1]).sort((a, b) => Math.abs(pgMid(b[1]) - mid) - Math.abs(pgMid(a[1]) - mid));
   for (const [k, node] of far.slice(0, vRendered.size - keep)) { vRendered.delete(k); node.innerHTML = `<span class="n">${k}</span>`; }
 }
 function showPage() { if (vNum) $("vInfo").textContent = `p. ${vCur} / ${vNum}`; }
 let sp; $("pages").addEventListener("scroll", () => {
+  if (vFlip && !fxRaf) fxRaf = requestAnimationFrame(turnFx);
   clearTimeout(sp); sp = setTimeout(() => {
     if (!vNum || !vFile) return;
-    const box = $("pages"), y = box.scrollTop + box.clientHeight / 3; let n = 1;
-    for (const el of pgs()) { if (el.offsetTop <= y) n = +el.dataset.p || n; else break; }
-    if (n !== vCur) { vCur = n; showPage(); ls.set("last", JSON.stringify({ id: vFile.id, page: n })); }
+    const box = $("pages"); let n = 1;
+    if (vFlip) { const m = viewMid(box); let bd = Infinity; for (const sh of sheets()) { const d = Math.abs(sh.offsetLeft + sh.offsetWidth / 2 - m); if (d < bd) { bd = d; n = +sh.querySelector(".pg").dataset.p; } } }
+    else { const y = box.scrollTop + box.clientHeight / 3; for (const el of pgs()) { if (el.offsetTop <= y) n = +el.dataset.p || n; else break; } }
+    if (n !== vCur) { vCur = n; showPage(); navState(); ls.set("last", JSON.stringify({ id: vFile.id, page: n })); }
   }, 150);
 }, { passive: true });
 // Partager la page affichée (image), par e-mail ou messagerie, via le menu de partage de l'appareil
@@ -1055,6 +1118,14 @@ $("vClose").onclick = () => { if (history.state && history.state.v === 1) histor
 addEventListener("popstate", () => { if (!$("viewer").classList.contains("hidden")) closeViewer(); });
 $("zIn").onclick = () => zoomTo(vZoom + 0.5);
 $("zOut").onclick = () => zoomTo(vZoom - 0.5);
+$("vPrev").onclick = () => turn(-1);
+$("vNext").onclick = () => turn(1);
+$("vMode").onclick = () => { if (!vNum) return; const n = vCur; vFlip = !vFlip; ls.set("flip", vFlip ? "1" : "0"); vZoom = 1; vCur = n; layout(); goPage(n, true); showPage(); };
+addEventListener("keydown", e => {
+  if ($("viewer").classList.contains("hidden") || !$("ov").classList.contains("hidden") || !vFlip || /INPUT|TEXTAREA/.test((e.target || {}).tagName || "")) return;
+  if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); turn(1); }
+  else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); turn(-1); }
+});
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (vNum) layout(); }, 250); });
 addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("viewer").classList.contains("hidden")) closeViewer(); else if (!$("ov").classList.contains("hidden")) closeNews(); } });
 history.replaceState({ v: 0 }, "");
@@ -1329,7 +1400,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v1.75";
+const APPV = "v1.76";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
