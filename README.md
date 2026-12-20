@@ -13,3 +13,7 @@ Appli tablette (PWA) : catalogues, books, offres et fiches techniques du Drive p
 - Même code que la vraie app, mais ses données (documents, réglages, connexion) sont rangées à part et elle n'envoie rien au suivi d'utilisation.
 - Toute modification se fait d'abord dans le dossier `test/`. Une fois validée sur la tablette de test, `./publier-test-en-prod.sh` la recopie dans la vraie app.
 - Numéro de version : changer `APPV` (app.js) et `VERSION` (sw.js) dans les deux copies.
+
+## Script de suivi (Apps Script)
+
+Le code du script de suivi n'est plus publié dans ce dépôt public (il est collé à la main dans le Sheet de suivi, Extensions › Apps Script). La copie de référence est gardée hors du dépôt.
