@@ -189,6 +189,7 @@ async function sync() {
     else ls.set("stockState", stock ? "" : "Stock : aucun fichier trouvé dans le dossier d'administration.");
     // Prix fond de rayon (T6) : le fichier « …tarif…csv » le plus récent du dossier d'administration
     const tarifF = all.filter(f => f.admin && /tarif/i.test(f.name) && /\.csv$/i.test(f.name)).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
+    try { checkRetours(); } catch (e) { reportError("Retours en stock", e); } // avant syncRuptures, qui oublie les ruptures closes
     try { await syncRuptures(); } catch (e) { reportError("Ruptures", e); }
     if (tarifF) { try { await loadTarif(tarifF); ls.set("tarifState", ""); } catch (e) { reportError("Tarif", e); ls.set("tarifState", "T6 illisible (" + (e.message || "erreur") + ")."); } }
     else ls.set("tarifState", "T6 : aucun fichier « tarif » trouvé.");
@@ -530,18 +531,19 @@ function maybeNews(auto) {
   const seen = +ls.get("seenAt") || Date.now() - C.newDays * DAY;
   const fresh = index.filter(f => shown(f) && stamp(f) > (auto ? seen : Date.now() - C.newDays * DAY)).sort((a, b) => stamp(b) - stamp(a));
   const msgs = liveRows("message"), key = msgs.map(m => m.titre + m.texte).join("|"), msgNew = msgs.length && key !== ls.get("seenMsg");
-  if (auto && !fresh.length && !msgNew) return;
+  const ret = retoursFor(auto);
+  if (auto && !fresh.length && !msgNew && !ret.length) return;
   if (!$("viewer").classList.contains("hidden")) return;
-  let h = msgs.map(m => `<div class="quote">${m.titre ? `<b>${esc(m.titre)}</b>` : ""}${esc(m.texte)}</div>`).join("");
+  let h = retoursHtml(ret) + msgs.map(m => `<div class="quote">${m.titre ? `<b>${esc(m.titre)}</b>` : ""}${esc(m.texte)}</div>`).join("");
   const item = f => `<li><button data-open="${esc(f.id)}">${esc(title(f.name))}<small>${esc(lab(f))} · ${esc(fmtDay(stamp(f)))}</small></button></li>`;
   h += fresh.length ? `<p><b>${fresh.length} nouveau${fresh.length > 1 ? "x" : ""} document${fresh.length > 1 ? "s" : ""}</b></p><ul class="nl">${fresh.slice(0, 5).map(item).join("")}</ul>`
     + (fresh.length > 5 ? `<details class="more"><summary>Voir les ${fresh.length - 5} autres</summary><ul class="nl">${fresh.slice(5, 40).map(item).join("")}</ul></details>` : "")
-    : (msgs.length ? "" : "<p>Aucun nouveau document cette semaine.</p>");
+    : (msgs.length || ret.length ? "" : "<p>Aucun nouveau document cette semaine.</p>");
   $("mBody").innerHTML = h; $("ov").classList.remove("hidden");
   document.querySelector(".modal").scrollTop = 0; $("ok").focus({ preventScroll: true });
   $("ov").dataset.key = key;
 }
-function closeNews() { ls.set("seenAt", String(Date.now())); ls.set("seenMsg", $("ov").dataset.key || ""); $("ov").classList.add("hidden"); }
+function closeNews() { retoursVus(); ls.set("seenAt", String(Date.now())); ls.set("seenMsg", $("ov").dataset.key || ""); $("ov").classList.add("hidden"); }
 $("ok").onclick = closeNews;
 $("mBody").addEventListener("click", e => { if (e.target.closest("[data-open]")) closeNews(); });
 $("newsBtn").onclick = () => maybeNews(false);
@@ -1402,7 +1404,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.1";
+const APPV = "v2.2";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1426,6 +1428,30 @@ async function syncRuptures() {
   const j = await viaScript("ruptures", { retour });
   if (Array.isArray(j.ruptures)) ruptSave(j.ruptures);
 }
+/* Retour en stock : chaque commercial est prévenu pour les ruptures qu'il a signalées ou rejointes (« mon client aussi »).
+   Tout se passe dans la tablette, sans e-mail ni changement du script : « veille » = ruptures suivies par ce commercial,
+   « retours » = articles revenus, montrés à l'ouverture puis gardés dans « Nouveautés » pendant newDays jours. */
+const lsList = k => { try { const v = JSON.parse(ls.get(k) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+const ruptMine = r => { const me = (ls.get("email") || "").toLowerCase(); return !!me && (String(r.par || "").toLowerCase() === me || String(r.aussi || "").toLowerCase().split(", ").some(x => x.split(" ")[0] === me)); };
+const stockArt = r => ((stock && stock.w[r.wh]) || []).find(a => a[0].replace(/^0+/, "") === String(r.code).replace(/^0+/, ""));
+const enStock = r => { const a = stockArt(r); return !!a && stockOf(a).total > 0; };
+function checkRetours() {
+  if (!stock) return;
+  const veille = new Map(lsList("veille").map(r => [r.key, r])), now = Date.now();
+  for (const r of Object.values(rupts)) if (ruptMine(r) && !veille.has(r.key)) veille.set(r.key, { key: r.key, wh: r.wh, code: r.code, le: r.le });
+  const retours = [];
+  for (const r of lsList("retours")) {
+    if (!r.vu && !enStock(r)) { if (!veille.has(r.key)) veille.set(r.key, { key: r.key, wh: r.wh, code: r.code, le: r.le }); } // reparti avant d'être vu : on continue de le suivre
+    else if (now - r.at < C.newDays * DAY || !r.vu) retours.push(r);
+  }
+  for (const r of [...veille.values()]) if (enStock(r)) { veille.delete(r.key); if (!retours.some(x => x.key === r.key && (!x.vu || Math.abs(Date.parse(x.le) - Date.parse(r.le)) < 6e4))) retours.push({ ...r, at: now, vu: false }); }
+  ls.set("veille", JSON.stringify([...veille.values()])); ls.set("retours", JSON.stringify(retours));
+}
+// Articles à montrer : ceux pas encore vus à l'ouverture, tous les récents avec le bouton « Nouveautés »
+const retoursFor = auto => { const seen = new Set(); return lsList("retours").reverse().filter(r => (!auto || !r.vu) && enStock(r) && !seen.has(r.key) && seen.add(r.key)); };
+const retoursHtml = list => list.length ? `<div class="retours"><p><b>De retour en stock</b></p><div class="pst">${list.map(r => stockRow(stockArt(r),
+  `<small>${esc((WH.find(w => w[0] === r.wh) || [])[1] || "")} · rupture signalée le ${esc(new Date(r.le).toLocaleDateString("fr-FR"))}</small>`)).join("")}</div></div>` : "";
+const retoursVus = () => { if ($("mBody").querySelector(".retours")) ls.set("retours", JSON.stringify(lsList("retours").map(r => enStock(r) ? { ...r, vu: true } : r))); };
 const who = e => String(e || "").split("@")[0];
 function ruptBox(a, wh) {
   if (!wh || !C.trackUrl) return "";
