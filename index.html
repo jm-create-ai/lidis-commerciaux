@@ -197,6 +197,8 @@ body.onboard .bar{display:none}
 .vbar button{background:transparent;color:#fff;border-color:rgba(255,255,255,.35);min-width:48px;padding:0 12px}
 .vbar b{flex:1;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vbar span{font-size:14px;opacity:.8;white-space:nowrap}
+/* Téléphone : titre et numéro de page sur leur propre ligne, sous les boutons */
+@media(max-width:700px){#viewer .vbar{flex-wrap:wrap;row-gap:4px;padding-bottom:6px}#vClose{margin-right:auto}#vTitle{order:9;flex:1 1 60%;font-size:15px;padding-left:4px}#vInfo{order:10;display:block!important;padding-right:4px}}
 .pages{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:10px 0;touch-action:pan-x pan-y}
 #pgw{position:relative;min-width:max-content;padding:0 10px}
 .pg{margin:0 auto 10px;background:#fff;position:relative;box-shadow:0 2px 10px rgba(0,0,0,.35)}
