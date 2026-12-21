@@ -35,6 +35,13 @@ const keys = store => tx(store, "readonly", s => s.getAllKeys());
 /* ---------- état ---------- */
 let index = [], rows = [], have = new Set(), thumbs = new Map(), banImgs = new Map(), cat = "all", syncing = false, textCache = null;
 const nrm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
+/* Recherche tolérante : tirets et barres = espaces, apostrophes et « & » ignorés (« coca-cola » = « coca cola », « M&M's » = « MMS »).
+   Si rien ne correspond, on réessaie sans tenir compte des espaces (« redbull » = « red bull »). */
+const cle = s => nrm(nrm(s).replace(/['’&]/g, "").replace(/[-\/]/g, " ")).trim();
+const motsCle = q => cle(q).split(" ").filter(Boolean);
+const trouve = (h, mots) => mots.every(w => h.includes(w));
+const trouveColle = (h, mots) => { const c = h.replace(/ /g, ""); return mots.some(w => w.length >= 4) && mots.every(w => h.includes(w) || (w.length >= 4 && c.includes(w))); };
+const chercher = (list, hay, mots) => { const a = list.filter((_, i) => trouve(hay[i], mots)); return a.length ? a : list.filter((_, i) => trouveColle(hay[i], mots)); };
 
 // Mise en avant : seule la dernière (ou celle placée en tête par l'admin) est affichée, les précédentes sont masquées partout
 let oldDest = new Set();
@@ -349,15 +356,12 @@ async function loadText() {
 }
 let searchSeq = 0;
 async function searchText(q) {
-  const seq = ++searchSeq, words = nrm(q).split(" ").filter(w => w.length > 1);
+  const seq = ++searchSeq, words = motsCle(q).filter(w => w.length > 1);
   if (!words.length) return;
   const tm = await loadText(); if (seq !== searchSeq) return;
-  const hits = [];
-  for (const f of index) {
-    const pages = shown(f) && tm.get(f.id); if (!pages) continue;
-    const ps = []; pages.forEach((t, i) => { if (words.every(w => t.includes(w))) ps.push(i + 1); });
-    if (ps.length) hits.push({ f, ps });
-  }
+  const docs = index.filter(f => shown(f) && tm.get(f.id)).map(f => ({ f, h: tm.get(f.id).map(cle) }));
+  const pagesAvec = ok => docs.map(({ f, h }) => ({ f, ps: h.flatMap((t, i) => ok(t, words) ? [i + 1] : []) })).filter(x => x.ps.length);
+  let hits = pagesAvec(trouve); if (!hits.length) hits = pagesAvec(trouveColle);
   hits.sort((a, b) => b.ps.length - a.ps.length);
   const box = $("textHits"); if (!box || seq !== searchSeq) return;
   box.innerHTML = productHits(q, tm) + (hits.length ? `<section class="shelf"><h3>Dans le contenu des documents<span>${hits.length} document${hits.length > 1 ? "s" : ""}</span></h3><div class="list">${hits.slice(0, 40).map(h =>
@@ -369,7 +373,7 @@ document.addEventListener("click", e => { const b = e.target.closest("[data-pwh]
 /* Recherche produit dans tous les catalogues : par code ou par désignation (fichier de stock), avec stock, T6 et pages où il apparaît */
 function productHits(q, tm) {
   if (!stock) return "";
-  const wh = ls.get("wh"), words = nrm(q).trim().split(" ").filter(Boolean), qd = q.replace(/\s/g, "");
+  const wh = ls.get("wh"), words = motsCle(q), qd = q.replace(/\s/g, "");
   let list = wh ? stock.w[wh] || [] : [];
   if (!wh) { const m = new Map(); for (const l of Object.values(stock.w)) for (const a of l) if (!m.has(a[0])) m.set(a[0], a); list = [...m.values()]; }
   const isCode = /^\d{3,7}$/.test(qd), c0 = qd.replace(/^0+/, "");
@@ -377,7 +381,7 @@ function productHits(q, tm) {
   if (!arts.length && isCode && wh) { // code absent de l'entrepôt choisi : on le cherche ailleurs pour au moins montrer où il apparaît
     for (const l of Object.values(stock.w)) { const x = l.find(a => a[0].replace(/^0+/, "") === c0); if (x) { const y = [x[0], x[1], x[2], []]; y.ailleurs = true; arts = [y]; break; } }
   }
-  if (!arts.length && words.join("").length >= 3) arts = list.filter(a => { const h = nrm(a[0] + " " + a[1]); return words.every(w => h.includes(w)); });
+  if (!arts.length && words.join("").length >= 3) arts = chercher(list, list.map(a => cle(a[0] + " " + a[1])), words);
   if (!arts.length) return "";
   const where = a => {
     const c = a[0].replace(/^0+/, ""); if (c.length < 3) return [];
@@ -452,9 +456,9 @@ function li(f) {
 }
 function render() {
   computeOld(); renderChips(); renderBanner();
-  const q = $("q").value.trim(), nq = nrm(q);
+  const q = $("q").value.trim(), nq = cle(q);
   const all = index.filter(f => shown(f));
-  const list = all.filter(f => (q || cat === "all" || f.cat === cat) && (!nq || nrm(f.name + " " + f.group + " " + lab(f)).includes(nq)));
+  const list = all.filter(f => (q || cat === "all" || f.cat === cat) && (!nq || cle(f.name + " " + f.group + " " + lab(f)).includes(nq)));
   let top = q ? `<button class="qback" data-qback>‹ Retour aux catalogues</button>` : "";
   $("qClear").classList.toggle("hidden", !q);
   document.body.classList.toggle("searching", !!q); // pendant une recherche : rubriques, Nouveautés, Stock, liens et bannière masqués
@@ -1283,11 +1287,10 @@ function renderStock() {
   const res = $("sRes");
   if (!wh || !stock) { res.innerHTML = ""; return; }
   const list = stock.w[wh] || [];
-  const words = nrm($("sq").value).trim().split(" ").filter(Boolean);
+  const words = motsCle($("sq").value);
   if (!words.length || words.join("").length < 2) { res.innerHTML = pushList(list) + `<p class="foot">Tapez un code article ou une partie de la désignation (au moins 2 caractères). ${list.length.toLocaleString("fr-FR")} articles dans cet entrepôt.</p>`; return; }
-  const hay = stockHay[wh] || (stockHay[wh] = list.map(a => nrm(a[0] + " " + a[1])));
-  const q = words.join(" "), hits = [];
-  for (let i = 0; i < list.length; i++) if (words.every(w => hay[i].includes(w))) hits.push(list[i]);
+  const hay = stockHay[wh] || (stockHay[wh] = list.map(a => cle(a[0] + " " + a[1])));
+  const q = words.join(" "), hits = chercher(list, hay, words);
   hits.sort((a, b) => (a[0] === q ? 0 : a[0].replace(/^0+/, "") === q ? 0 : 1) - (b[0] === q ? 0 : b[0].replace(/^0+/, "") === q ? 0 : 1));
   const MAX = 80, t0 = today0();
   res.innerHTML = (hits.length ? "" : '<p class="foot">Aucun article trouvé.</p>') + hits.slice(0, MAX).map(a => {
@@ -1402,7 +1405,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.2";
+const APPV = "v2.3";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
