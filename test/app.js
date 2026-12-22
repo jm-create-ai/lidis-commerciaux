@@ -456,6 +456,12 @@ function hero(f) {
 function li(f) {
   return `<div class="li" data-open="${esc(f.id)}" role="button" tabindex="0"><span>${esc(title(f.name))}${isNew(f) ? ' <span class="badge" style="position:static">Nouveau</span>' : ""}</span><small>${have.has(f.id) ? mb(f.size) : "à télécharger"}</small></div>`;
 }
+// Dernier document lu, à la page où on l'a laissé
+function resumeHtml() {
+  let last = null; try { last = JSON.parse(ls.get("last") || "null"); } catch (e) {}
+  const lf = last && index.find(f => f.id === last.id && have.has(f.id));
+  return lf ? `<div class="resume" data-open="${esc(lf.id)}" data-page="${last.page || 1}" role="button" tabindex="0"><span class="k">Reprendre</span><b>${esc(title(lf.name))}</b><small>${last.page > 1 ? "page " + last.page : esc(lab(lf))}</small><span class="go">›</span></div>` : "";
+}
 function render() {
   computeOld(); renderChips(); renderBanner();
   const q = $("q").value.trim(), nq = cle(q);
@@ -464,11 +470,7 @@ function render() {
   let top = q ? `<button class="qback" data-qback>‹ Retour aux catalogues</button>` : "";
   $("qClear").classList.toggle("hidden", !q);
   document.body.classList.toggle("searching", !!q); // pendant une recherche : rubriques, Nouveautés, Stock, liens et bannière masqués
-  if (!q && cat === "all") {
-    let last = null; try { last = JSON.parse(ls.get("last") || "null"); } catch (e) {}
-    const lf = last && index.find(f => f.id === last.id && have.has(f.id));
-    if (lf) top += `<div class="resume" data-open="${esc(lf.id)}" data-page="${last.page || 1}" role="button" tabindex="0"><span class="k">Reprendre</span><b>${esc(title(lf.name))}</b><small>${last.page > 1 ? "page " + last.page : esc(lab(lf))}</small><span class="go">›</span></div>`;
-  }
+  if (!q && cat === "all") top += resumeHtml();
   const body = cats().map(c => {
     let g = list.filter(f => f.cat === c.cat); if (!g.length) return "";
     g.sort(byPin);
@@ -491,7 +493,7 @@ function render() {
   const t6n = tarif ? Object.keys(tarif).length : 0, t6s = t6n ? `T6 : ${t6n.toLocaleString("fr-FR")} prix.` : (ls.get("tarifState") || "T6 : pas encore chargé.");
   $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""} ${st} ${t6s} ${ls.get("adminState") || ""}`;
   $("linksBtn").classList.toggle("hidden", !linkDocs().length);
-  offBadge();
+  renderHome(); offBadge();
 }
 $("chips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; render(); });
 let qt; $("q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(render, 250); });
@@ -503,6 +505,45 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-open]"); if (b) openDoc(b.dataset.open, +b.dataset.page || 1);
 });
 document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[data-open][role=button]")) { e.preventDefault(); openDoc(e.target.dataset.open, +e.target.dataset.page || 1); } });
+
+/* ---------- page d'accueil ----------
+   L'app s'ouvre sur les menus. Pour ajouter un menu : une ligne de plus dans MENUS
+   (titre, sous = petite ligne d'information, ouvre = ce que fait le toucher, voir = condition d'affichage). */
+const trait = d => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const plur = (n, un, des) => n > 1 ? `${n} ${des}` : `${n} ${un}`;
+const MENUS = [
+  { id: "catalogues", cls: "main", titre: "Catalogues", sous: () => plur(index.filter(shown).length, "document", "documents"), ouvre: () => goCat() },
+  { id: "client", cls: "gold", titre: "Création client", icone: trait('<circle cx="19" cy="15" r="8"/><path d="M5 41c0-8 6-13 14-13 4 0 7 1 9 3M37 27v14M30 34h14"/>'),
+    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length; return n ? plur(n, "dossier en cours", "dossiers en cours") : "Remplir un dossier chez le client"; }, ouvre: () => openClient(null) },
+  { id: "stock", titre: "Stock & DDM", icone: trait('<path d="M6 15 24 6l18 9v19l-18 9-18-9zM6 15l18 9 18-9M24 24v19"/>'),
+    sous: () => "Stock du " + new Date(stock.at).toLocaleDateString("fr-FR"), ouvre: () => openStock(), voir: () => !!stock },
+  { id: "liens", titre: "Envoyer des liens", icone: trait('<path d="M43 5 21 27M43 5 29 43l-8-16-16-8z"/>'),
+    sous: () => "Catalogues en ligne pour un client", ouvre: () => linksMenu(), voir: () => linkDocs().length > 0 },
+  { id: "news", titre: "Nouveautés", icone: trait('<path d="M12 34V21a12 12 0 0 1 24 0v13l4 4H8zM20 43h8"/>'),
+    sous: () => { const n = index.filter(f => shown(f) && isNew(f)).length; return n ? plur(n, "document cette semaine", "documents cette semaine") : "Rien de nouveau cette semaine"; }, ouvre: () => maybeNews(false) }
+];
+// Les couvertures du moment (book, mise en avant, catalogue) sur le menu Catalogues
+function fanHtml() {
+  const c = (k, secours) => { const f = index.filter(x => shown(x) && x.cat === k && thumbs.has(x.id)).sort(byPin)[0]; return `<img src="${f ? thumbs.get(f.id) : secours}" alt="">`; };
+  return `<span class="fan" aria-hidden="true">${c("books", "hello-book.jpg")}${c("destockage", "hello-avant.jpg")}${c("catalogues", "hello-catalogue.jpg")}</span>`;
+}
+let homeHtml = "";
+function renderHome() {
+  const h = MENUS.filter(m => !m.voir || m.voir()).map(m => `<button type="button" class="menu ${m.cls || ""}" data-menu="${m.id}">${m.icone || fanHtml()}<b>${esc(m.titre)}</b><small>${esc(m.sous())}</small></button>`).join("");
+  if (h !== homeHtml) $("menus").innerHTML = homeHtml = h;
+  $("hResume").innerHTML = resumeHtml();
+}
+function setView(v) {
+  if (document.body.dataset.view === v) return;
+  document.body.dataset.view = v;
+  $("q").value = ""; cat = "all"; render(); scrollTo(0, 0);
+}
+function goCat() { if (document.body.dataset.view === "cat") return; history.pushState({ k: 1 }, ""); setView("cat"); }
+$("menus").onclick = e => { const b = e.target.closest("[data-menu]"); if (b) MENUS.find(m => m.id === b.dataset.menu).ouvre(); };
+$("hSearch").onclick = () => { goCat(); $("q").focus({ preventScroll: true }); };
+$("homeBtn").onclick = () => { if (history.state && history.state.k) history.back(); else setView("home"); };
+// Bouton retour Android : des catalogues à l'accueil ; un document ou un écran ouvert par-dessus revient d'où l'on vient
+addEventListener("popstate", e => { const s = e.state || {}; if (s.k) setView("cat"); else if (s.v === 0) setView("home"); });
 
 /* ---------- bannière ---------- */
 let bTimer = null, bIdx = 0, bTouched = 0;
@@ -1471,7 +1512,7 @@ $("sWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) retur
 $("sRes").onclick = e => { const p = e.target.closest("[data-push]"); if (p) { pushOpen = p.dataset.push === "1"; renderStock(); return; } const b = e.target.closest("[data-hz]"); if (!b) return; ls.set("hz", b.dataset.hz); renderStock(); };
 let sT; $("sq").oninput = () => { clearTimeout(sT); sT = setTimeout(renderStock, 150); };
 addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden")) closeStock(); });
-const showStockBtn = () => { $("stockBtn").classList.toggle("hidden", !stock); if (typeof showVStock === "function") showVStock(); };
+const showStockBtn = () => { $("stockBtn").classList.toggle("hidden", !stock); if (typeof showVStock === "function") showVStock(); renderHome(); };
 
 /* ---------- l'app peut-elle s'ouvrir sans réseau ? (affiché en bas de l'écran) ---------- */
 let offlineReady = null;
@@ -1514,7 +1555,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.5";
+const APPV = "v2.6";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1799,6 +1840,7 @@ function readPhoto(file, max = 1600) {
 /* Écran d'accueil : « Mes dossiers clients » */
 function renderDossiers() {
   const box = $("dossiers"); if (!box) return;
+  renderHome();
   const list = dossiers.slice().sort((a, b) => b.updated - a.updated).slice(0, 12);
   box.classList.toggle("hidden", !list.length);
   box.innerHTML = list.length ? `<h3>Mes dossiers clients</h3>` + list.map(d => {
@@ -2079,7 +2121,6 @@ async function loadCgv(all) {
   const blob = await adminBlob(f), h = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
   await put("meta", "cgv", { key, id: f.id, name: f.name, blob, sha256: [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("") });
 }
-$("clientBtn").onclick = () => openClient(null);
 addEventListener("online", () => sendPending());
 
 (async () => {
