@@ -1069,7 +1069,7 @@ async function productTap(cx, cy) {
     let [best, bd] = pick(codes.filter(o => o.y >= fy - 0.012));
     if (!best || bd > 0.3) [best, bd] = pick(codes);
     if (!best || bd > 0.3) return;
-    showStockModal([best.c], n, true);
+    showStockModal([best.c], n, true, [fx, fy]);
     track("stock", vFile, "p. " + n + " · " + best.c);
   } catch (e) { reportError("Stock produit", e); }
 }
@@ -1091,7 +1091,113 @@ function stockRow(a, extra = "") {
     : `<b class="sq">${fmtQ(total)}</b><small>unités</small><span class="ddm none">DDM non renseignée</span>${t6}`;
   return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${extra}</div><div class="sv">${right}</div></div>`;
 }
-function showStockModal(codes, n, one) {
+/* ---------- Fiche produit à envoyer au client : photo, nom et code d'un seul article, jamais le stock ni le T6 ----------
+   La photo est l'image posée dans le PDF juste au-dessus du code (ou celle que le doigt a touchée). On ne reprend que cette image :
+   ni prix, ni pastille, ni produit voisin. Le nom est celui imprimé sous la photo, sinon la désignation du stock. */
+async function pageImages(pg) {
+  const ol = await pg.getOperatorList(), O = pdfjsLib.OPS, U = pdfjsLib.Util, st = [], grp = [], out = []; // grp : groupes ouverts, vrai = masque de transparence (son image n'est pas une photo)
+  let m = [1, 0, 0, 1, 0, 0];
+  ol.fnArray.forEach((fn, i) => {
+    const a = ol.argsArray[i];
+    if (fn === O.save) st.push(m);
+    else if (fn === O.restore || fn === O.paintFormXObjectEnd) m = st.pop() || [1, 0, 0, 1, 0, 0];
+    else if (fn === O.transform) m = U.transform(m, a);
+    else if (fn === O.paintFormXObjectBegin) { st.push(m); if (a[0]) m = U.transform(m, a[0]); }
+    else if (fn === O.beginGroup) grp.push(!!(a[0] && a[0].smask));
+    else if (fn === O.endGroup) grp.pop();
+    else if (fn === O.paintImageXObject && !grp.includes(true)) { const [x0, y0, x1, y1] = U.getAxialAlignedBoundingBox([0, 0, 1, 1], m); out.push({ id: a[0], m, x0, y0, x1, y1 }); }
+  });
+  return out;
+}
+async function productCard(code, n, tap) {
+  const pg = await vDoc.getPage(n), v = pg.getViewport({ scale: 1 }), W = v.width, H = v.height;
+  const items = (await pg.getTextContent()).items, hit = findCodes(items, knownCodes()).find(o => o.c === code); if (!hit) return null;
+  const cx = hit.it.transform[4] + (hit.it.width || 0) / 2, cy = hit.it.transform[5];
+  // Photos seulement : ni fond de page, ni pictogramme
+  const imgs = (await pageImages(pg)).filter(b => { const w = b.x1 - b.x0, h = b.y1 - b.y0; return w > W * 0.05 && h > H * 0.03 && w * h < W * H * 0.35; });
+  let best = null;
+  if (tap) { const [tx, ty] = v.convertToPdfPoint(tap[0] * W, tap[1] * H);
+    best = imgs.filter(b => tx >= b.x0 && tx <= b.x1 && ty >= b.y0 && ty <= b.y1 && cx > b.x0 - 20 && cx < b.x1 + 20 && b.y0 > cy - 12 && b.y0 - cy < H * 0.12)
+      .sort((a, b) => Math.abs((a.x0 + a.x1) / 2 - cx) - Math.abs((b.x0 + b.x1) / 2 - cx))[0]; }
+  if (!best) best = imgs.filter(b => cx > b.x0 && cx < b.x1 && b.y0 > cy - 12 && b.y0 - cy < H * 0.12)
+    .map(b => ({ b, d: Math.abs((b.x0 + b.x1) / 2 - cx) + Math.max(0, b.y0 - cy) })).sort((a, b) => a.d - b.d).map(x => x.b)[0];
+  if (!best) return null;
+  // Nom imprimé entre la photo et le code, dans la même colonne
+  const rows = new Map(), left = i => i.transform[4], right = i => i.transform[4] + (i.width || 0);
+  for (const it of items) { const y = it.transform[5]; if (!it.str.trim() || y <= cy + 3 || y - cy > 42 || y > best.y0 + 14) continue;
+    const k = [...rows.keys()].find(k => Math.abs(k - y) < 3) ?? y; rows.set(k, [...(rows.get(k) || []), it]); }
+  const lines = [...rows].sort((a, b) => b[0] - a[0]).map(([, l]) => { // sur chaque ligne : le bloc de texte centré sur le code, sans les colonnes voisines
+    const blocs = []; for (const it of l.sort((a, b) => left(a) - left(b))) { const p = blocs[blocs.length - 1]; if (p && left(it) - right(p[p.length - 1]) < 10) p.push(it); else blocs.push([it]); }
+    const g = blocs.find(b => left(b[0]) - 8 <= cx && right(b[b.length - 1]) + 8 >= cx); if (!g) return "";
+    return g.reduce((t, i, k) => t + (k && left(i) - right(g[k - 1]) > 1 ? " " : "") + i.str, "");
+  });
+  let name = lines.join(" ").replace(/\s+/g, " ").trim();
+  // Pas de nom sous la photo (tableau de références…) : on n'est pas sûr que la photo soit la bonne, on ne propose rien
+  if (!/[a-z]{2}/i.test(name) || /^(ref|r[ée]f[ée]rence|format|condi)\b/i.test(name)) return null;
+  const art = Object.values(stock.w).flat().find(a => a[0].replace(/^0+/, "") === code);
+  if (name.length > 70 || /\u20ac|\d,\d{2,3}|\bHT\b|\d{6}|\bC\/\s?\d/.test(name)) { if (!art) return null; name = art[1]; } // prix ou autre code dans le texte : désignation du stock
+  const photo = await pdfImage(pg, best); if (!photo) return null;
+  return { code, name, photo, blob: await drawCard(photo, name, code) };
+}
+// L'image seule, sans ses marges blanches
+async function pdfImage(pg, b) {
+  const objs = b.id.startsWith("g_") ? pg.commonObjs : pg.objs, o = await new Promise((ok, ko) => { objs.get(b.id, ok); setTimeout(() => ko(new Error("photo illisible")), 8000); });
+  let src = o && o.bitmap;
+  if (!src && o && o.data && (o.kind === 2 || o.kind === 3)) {
+    src = document.createElement("canvas"); src.width = o.width; src.height = o.height;
+    const id = new ImageData(o.width, o.height), d = id.data, s = o.data;
+    if (o.kind === 3) d.set(s); else for (let i = 0, j = 0; j < d.length; i += 3, j += 4) { d[j] = s[i]; d[j + 1] = s[i + 1]; d[j + 2] = s[i + 2]; d[j + 3] = 255; }
+    src.getContext("2d").putImageData(id, 0, 0);
+  }
+  if (!src) return null;
+  const k = 900 / Math.max(b.x1 - b.x0, b.y1 - b.y0), cv = document.createElement("canvas");
+  cv.width = Math.ceil((b.x1 - b.x0) * k); cv.height = Math.ceil((b.y1 - b.y0) * k);
+  const c = cv.getContext("2d", { willReadFrequently: true }); c.fillStyle = "#fff"; c.fillRect(0, 0, cv.width, cv.height);
+  c.setTransform(k, 0, 0, -k, -b.x0 * k, b.y1 * k); c.transform(...b.m); c.scale(1, -1); c.drawImage(src, 0, -1, 1, 1);
+  const { data, width: w, height: h } = c.getImageData(0, 0, cv.width, cv.height); let x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) { const i = (y * w + x) * 4; if (data[i] < 244 || data[i + 1] < 244 || data[i + 2] < 244) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+  if (x1 - x0 < 20 || y1 - y0 < 20) return null;
+  const out = document.createElement("canvas"); out.width = x1 - x0 + 2; out.height = y1 - y0 + 2;
+  const oc = out.getContext("2d"); oc.fillStyle = "#fff"; oc.fillRect(0, 0, out.width, out.height); oc.drawImage(cv, -x0, -y0); return out;
+}
+async function drawCard(photo, name, code) {
+  const S = 1080, cv = document.createElement("canvas"); cv.width = S; cv.height = 1350; const c = cv.getContext("2d");
+  try { await Promise.all(["800 56px Montserrat", "500 38px Montserrat"].map(f => document.fonts.load(f))); } catch (e) {}
+  c.fillStyle = "#fff"; c.fillRect(0, 0, S, 1350);
+  const k = Math.min(860 / photo.width, 860 / photo.height), pw = photo.width * k, ph = photo.height * k;
+  c.imageSmoothingQuality = "high"; c.drawImage(photo, (S - pw) / 2, 70 + (860 - ph) / 2, pw, ph);
+  c.fillStyle = "#28346f"; c.textAlign = "center";
+  let size = 56, ls_ = []; // le nom tient sur deux lignes au plus
+  for (;; size -= 4) { c.font = `800 ${size}px Montserrat, sans-serif`; ls_ = [""]; for (const w of name.split(" ")) { const t = (ls_[ls_.length - 1] + " " + w).trim(); if (c.measureText(t).width > 960 && ls_[ls_.length - 1]) ls_.push(w); else ls_[ls_.length - 1] = t; } if (ls_.length <= 2 || size <= 32) break; }
+  ls_.forEach((t, i) => c.fillText(t, S / 2, 1035 + i * size * 1.15));
+  c.fillStyle = "#5d6584"; c.font = "500 38px Montserrat, sans-serif"; c.fillText("Code " + code, S / 2, 1035 + (ls_.length - 1) * size * 1.15 + 62);
+  c.fillStyle = "#f3b509"; c.fillRect(0, 1338, S, 12);
+  try { const im = new Image(); im.src = "logo.svg"; await im.decode(); const lh = 62, lw = lh * im.naturalWidth / im.naturalHeight; c.drawImage(im, (S - lw) / 2, 1240, lw, lh); } catch (e) {}
+  return new Promise(r => cv.toBlob(r, isDesktop() ? "image/png" : "image/jpeg", 0.9));
+}
+let cardSeq = 0;
+// Petite ligne sous la fiche : miniature + « Envoyer au client ». Rien ne s'affiche si la photo n'est pas trouvée avec certitude.
+async function cardRow(code, n, tap) {
+  const seq = ++cardSeq, f = vFile, desk = isDesktop(); let card = null;
+  try { card = await productCard(code, n, tap); } catch (e) { reportError("Fiche produit", e); }
+  const box = $("pCard"); if (!card || !card.blob || !box || seq !== cardSeq || vFile !== f) return;
+  const url = card.photo.toDataURL("image/jpeg", 0.7);
+  box.innerHTML = `<button class="pcard"><img src="${url}" alt=""><span>Envoyer au client<small>Photo, nom et code, sans stock ni prix</small></span></button><p class="shmsg" id="pMsg"></p>`;
+  box.querySelector("button").onclick = async () => {
+    const msg = t => { const p = $("pMsg"); if (p) p.textContent = t; }, fname = (card.name.replace(/[^\w\u00C0-\u017F -]+/g, " ").trim() || "produit") + " - " + code;
+    const done = how => track("partage", f, "fiche produit " + code + how);
+    try {
+      if (desk) {
+        try { await navigator.clipboard.write([new ClipboardItem({ "image/png": card.blob })]); done(" (copie)"); return msg("Fiche copiée : collez-la dans votre e-mail (Ctrl + V ou Cmd + V)."); }
+        catch (e) { download(card.blob, fname + ".png"); done(" (téléchargement)"); return msg("Fiche téléchargée : joignez-la à votre e-mail."); }
+      }
+      const file = new File([card.blob], fname + ".jpg", { type: "image/jpeg" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: card.name, text: `${card.name} – code ${code} (LIDIS)` }); done(""); msg("Fiche envoyée."); }
+      else { download(card.blob, file.name); done(" (téléchargement)"); msg("Fiche téléchargée : joignez-la à votre message."); }
+    } catch (e) { if (!e || e.name !== "AbortError") msg("Envoi impossible sur cet appareil."); }
+  };
+}
+function showStockModal(codes, n, one, tap) {
   const draw = () => {
     const wh = ls.get("wh"), list = wh ? stock.w[wh] || [] : [], t0 = today0();
     const byCode = new Map(list.map(a => [a[0].replace(/^0+/, ""), a]));
@@ -1103,8 +1209,9 @@ function showStockModal(codes, n, one) {
     $("mBody").innerHTML = `<div class="seg" id="pWh" role="group" aria-label="Entrepôt">${WH.map(([k, nm]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${nm}</button>`).join("")}</div>
       <p class="sinfo">${wh ? stockInfo() : ""}</p>
       <div class="pst">${codes.length ? rows : '<p class="foot" style="margin:8px 0">Aucun code article trouvé sur cette page.</p>'}</div>
-      ${one ? '<button id="pAll" style="width:100%;margin-top:4px">Voir tous les produits de la page</button>' : ""}`;
+      ${one ? '<div id="pCard"></div><button id="pAll" style="width:100%;margin-top:4px">Voir tous les produits de la page</button>' : ""}`;
     $("pWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); draw(); };
+    if (one) cardRow(codes[0], n, tap);
     if (one) $("pAll").onclick = async () => { codes = (await pageCodePos(n)).map(o => o.c); one = false; $("mt").textContent = `Stock · page ${n}`; draw(); };
   };
   $("mt").textContent = one ? "Stock du produit" : `Stock · page ${n}`; draw();
@@ -1407,7 +1514,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.3";
+const APPV = "v2.4";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
