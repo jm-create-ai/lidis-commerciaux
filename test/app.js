@@ -1131,7 +1131,7 @@ async function productCard(code, n, tap) {
     const g = blocs.find(b => left(b[0]) - 8 <= cx && right(b[b.length - 1]) + 8 >= cx); if (!g) return "";
     return g.reduce((t, i, k) => t + (k && left(i) - right(g[k - 1]) > 1 ? " " : "") + i.str, "");
   });
-  let name = lines.join(" ").replace(/\s+/g, " ").trim();
+  let name = lines.join(" ").replace(/\s+/g, " ").replace(/selon disponibilit[ée]/i, "").trim(); // pastille des présentoirs (PLV)
   // Pas de nom sous la photo (tableau de références…) : on n'est pas sûr que la photo soit la bonne, on ne propose rien
   if (!/[a-z]{2}/i.test(name) || /^(ref|r[ée]f[ée]rence|format|condi)\b/i.test(name)) return null;
   const art = Object.values(stock.w).flat().find(a => a[0].replace(/^0+/, "") === code);
@@ -1211,7 +1211,7 @@ function showStockModal(codes, n, one, tap) {
       <div class="pst">${codes.length ? rows : '<p class="foot" style="margin:8px 0">Aucun code article trouvé sur cette page.</p>'}</div>
       ${one ? '<div id="pCard"></div><button id="pAll" style="width:100%;margin-top:4px">Voir tous les produits de la page</button>' : ""}`;
     $("pWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); draw(); };
-    if (one) cardRow(codes[0], n, tap);
+    if (one && vFile && vFile.cat === "books") cardRow(codes[0], n, tap); // books seulement : ailleurs, photo et nom ne sortent pas assez souvent
     if (one) $("pAll").onclick = async () => { codes = (await pageCodePos(n)).map(o => o.c); one = false; $("mt").textContent = `Stock · page ${n}`; draw(); };
   };
   $("mt").textContent = one ? "Stock du produit" : `Stock · page ${n}`; draw();
@@ -1514,7 +1514,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.4";
+const APPV = "v2.5";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
