@@ -462,6 +462,25 @@ function resumeHtml() {
   const lf = last && index.find(f => f.id === last.id && have.has(f.id));
   return lf ? `<div class="resume" data-open="${esc(lf.id)}" data-page="${last.page || 1}" role="button" tabindex="0"><span class="k">Reprendre</span><b>${esc(title(lf.name))}</b><small>${last.page > 1 ? "page " + last.page : esc(lab(lf))}</small><span class="go">›</span></div>` : "";
 }
+// Derniers documents ouverts (accueil), le plus récent d'abord, chacun à la page où on l'a laissé
+const RECENTS = 4;
+function noteLast(id, page) {
+  const e = { id, page }; ls.set("last", JSON.stringify(e));
+  ls.set("recents", JSON.stringify([e, ...lsList("recents").filter(r => r.id !== id)].slice(0, 12)));
+}
+function recentsHtml() {
+  let l = lsList("recents");
+  if (!l.length) { try { l = [JSON.parse(ls.get("last") || "null")].filter(Boolean); } catch (e) {} } // première ouverture de cette version
+  const docs = l.map(r => ({ page: r.page || 1, f: index.find(f => f.id === r.id && have.has(f.id)) })).filter(r => r.f && shown(r.f)).slice(0, RECENTS);
+  return docs.length ? `<h2 class="rech">Derniers documents ouverts</h2><div class="recs">${docs.map(({ f, page }) => { const th = thumbs.get(f.id);
+    return `<button type="button" class="rec" data-open="${esc(f.id)}" data-page="${page}"><span class="rcov">${th ? `<img src="${th}" alt="">` : ICON}</span><span class="rtx"><b>${esc(title(f.name))}</b><small>${page > 1 ? "Reprendre page " + page : esc(lab(f))}</small></span></button>`; }).join("")}</div>` : "";
+}
+// Nouveautés de la semaine (documents et retours en stock) ; « vues » une fois le document ouvert ou la liste Nouveautés consultée
+const docKey = f => "d|" + f.id + "|" + (f.md5 || "");
+const newsDocs = () => index.filter(f => shown(f) && isNew(f));
+const newsKeys = () => [...newsDocs().map(docKey), ...retoursFor(false).map(r => "r|" + r.key + "|" + r.at)];
+const newsUnseen = () => { const vues = new Set(lsList("newsVues")); return newsKeys().filter(k => !vues.has(k)).length; };
+function newsSee(list) { const now = new Set(newsKeys()); ls.set("newsVues", JSON.stringify([...new Set([...lsList("newsVues"), ...list])].filter(k => now.has(k)))); renderHome(); }
 function render() {
   computeOld(); renderChips(); renderBanner();
   const q = $("q").value.trim(), nq = cle(q);
@@ -488,7 +507,7 @@ function render() {
   $("shelves").innerHTML = top + body + none + '<div id="textHits"></div>';
   if (nq.length >= 3) { $("textHits").innerHTML = '<p class="foot">Recherche dans le contenu…</p>'; searchText(q); }
   const size = index.filter(f => have.has(f.id)).reduce((s, f) => s + f.size, 0);
-  $("who").textContent = (ls.get("email") ? "Connecté : " + ls.get("email") + " · " : "") + "Version " + APPV + (TEST ? " TEST" : "") + (offlineReady === null ? "" : offlineReady ? " · Hors ligne : prêt ✓" : " · Hors ligne : pas encore prêt") + " ·";
+  $("who").textContent = (ls.get("email") ? "Connecté : " + ls.get("email") + " · " : "") + "Version " + APPV + (TEST ? " TEST" : "") + " ·";
   const st = stock ? `Stock du ${new Date(stock.at).toLocaleDateString("fr-FR")} (${Object.values(stock.w).reduce((n, l) => n + l.length, 0).toLocaleString("fr-FR")} lignes).` : (ls.get("stockState") || "");
   const t6n = tarif ? Object.keys(tarif).length : 0, t6s = t6n ? `T6 : ${t6n.toLocaleString("fr-FR")} prix.` : (ls.get("tarifState") || "T6 : pas encore chargé.");
   $("foot").textContent = `${have.size} documents dans la tablette (${mb(size)}), consultables sans réseau. Source : Drive partagé « Catalogue en cours ». ${ls.get("msgState") || ""} ${st} ${t6s} ${ls.get("adminState") || ""}`;
@@ -508,7 +527,8 @@ document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === 
 
 /* ---------- page d'accueil ----------
    L'app s'ouvre sur les menus. Pour ajouter un menu : une ligne de plus dans MENUS
-   (titre, sous = petite ligne d'information, ouvre = ce que fait le toucher, voir = condition d'affichage). */
+   (titre, sous = petite ligne d'information, ouvre = ce que fait le toucher, voir = condition d'affichage,
+   pastille = nombre affiché en rouge, rien si 0). */
 const trait = d => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const plur = (n, un, des) => n > 1 ? `${n} ${des}` : `${n} ${un}`;
 const MENUS = [
@@ -520,18 +540,20 @@ const MENUS = [
   { id: "liens", titre: "Envoyer des liens", icone: trait('<path d="M43 5 21 27M43 5 29 43l-8-16-16-8z"/>'),
     sous: () => "Catalogues en ligne pour un client", ouvre: () => linksMenu(), voir: () => linkDocs().length > 0 },
   { id: "news", titre: "Nouveautés", icone: trait('<path d="M12 34V21a12 12 0 0 1 24 0v13l4 4H8zM20 43h8"/>'),
-    sous: () => { const n = index.filter(f => shown(f) && isNew(f)).length; return n ? plur(n, "document cette semaine", "documents cette semaine") : "Rien de nouveau cette semaine"; }, ouvre: () => maybeNews(false) }
+    pastille: () => newsUnseen(),
+    sous: () => { const n = newsDocs().length, r = retoursFor(false).length; return [n ? plur(n, "document", "documents") : "", r ? plur(r, "retour en stock", "retours en stock") : ""].filter(Boolean).join(", ") || "Rien de nouveau cette semaine"; }, ouvre: () => showNews() }
 ];
 // Les couvertures du moment (book, mise en avant, catalogue) sur le menu Catalogues
 function fanHtml() {
   const c = (k, secours) => { const f = index.filter(x => shown(x) && x.cat === k && thumbs.has(x.id)).sort(byPin)[0]; return `<img src="${f ? thumbs.get(f.id) : secours}" alt="">`; };
   return `<span class="fan" aria-hidden="true">${c("books", "hello-book.jpg")}${c("destockage", "hello-avant.jpg")}${c("catalogues", "hello-catalogue.jpg")}</span>`;
 }
-let homeHtml = "";
+let homeHtml = "", recHtml = "";
 function renderHome() {
-  const h = MENUS.filter(m => !m.voir || m.voir()).map(m => `<button type="button" class="menu ${m.cls || ""}" data-menu="${m.id}">${m.icone || fanHtml()}<b>${esc(m.titre)}</b><small>${esc(m.sous())}</small></button>`).join("");
+  const pas = m => { const n = m.pastille ? m.pastille() : 0; return n ? `<i class="pas"><span aria-hidden="true">${n > 99 ? "99+" : n}</span><span class="vh">${plur(n, "non vue", "non vues")}</span></i>` : ""; };
+  const h = MENUS.filter(m => !m.voir || m.voir()).map(m => `<button type="button" class="menu ${m.cls || ""}" data-menu="${m.id}">${m.icone || fanHtml()}${pas(m)}<b>${esc(m.titre)}</b><small>${esc(m.sous())}</small></button>`).join("");
   if (h !== homeHtml) $("menus").innerHTML = homeHtml = h;
-  $("hResume").innerHTML = resumeHtml();
+  const r = recentsHtml(); if (r !== recHtml) $("hRecents").innerHTML = recHtml = r;
 }
 function setView(v) {
   if (document.body.dataset.view === v) return;
@@ -591,7 +613,8 @@ function maybeNews(auto) {
 function closeNews() { retoursVus(); ls.set("seenAt", String(Date.now())); ls.set("seenMsg", $("ov").dataset.key || ""); $("ov").classList.add("hidden"); }
 $("ok").onclick = closeNews;
 $("mBody").addEventListener("click", e => { if (e.target.closest("[data-open]")) closeNews(); });
-$("newsBtn").onclick = () => maybeNews(false);
+const showNews = () => { maybeNews(false); newsSee(newsKeys()); };
+$("newsBtn").onclick = showNews;
 
 /* ---------- lecteur PDF hors connexion ---------- */
 let vDoc = null, vNum = 0, vZoom = 1, vObs = null, vRatio = 1.414, vRendered = new Map(), vUrl = null, vFile = null, vCur = 1, vStart = 1, vBlob = null;
@@ -601,7 +624,7 @@ async function openDoc(id, page = 1) {
   if (!blob) { alert2("Ce document n'est pas encore dans la tablette. Faites une mise à jour en Wi-Fi."); return; }
   track("document", f);
   vFile = f; vCur = vStart = page; $("vShare").classList.toggle("hidden", f.mime.startsWith("image/")); showVStock();
-  ls.set("last", JSON.stringify({ id, page }));
+  noteLast(id, page); newsSee([docKey(f)]);
   $("viewer").classList.remove("hidden"); $("vTitle").textContent = title(f.name); $("pages").innerHTML = '<p style="color:#fff;text-align:center">Ouverture…</p>';
   document.body.style.overflow = "hidden"; vZoom = 1; history.pushState({ v: 1 }, "");
   $("viewer").classList.remove("flipm"); $("pages").classList.remove("flip", "zoomed");
@@ -898,7 +921,7 @@ let sp; $("pages").addEventListener("scroll", () => {
     const box = $("pages"); let n = 1;
     if (vFlip) { const m = viewMid(box); let bd = Infinity; for (const sh of sheets()) { const d = Math.abs(sh.offsetLeft + sh.offsetWidth / 2 - m); if (d < bd) { bd = d; n = +sh.querySelector(".pg").dataset.p; } } }
     else { const y = box.scrollTop + box.clientHeight / 3; for (const el of pgs()) { if (el.offsetTop <= y) n = +el.dataset.p || n; else break; } }
-    if (n !== vCur) { vCur = n; showPage(); navState(); ls.set("last", JSON.stringify({ id: vFile.id, page: n })); }
+    if (n !== vCur) { vCur = n; showPage(); navState(); noteLast(vFile.id, n); }
   }, 150);
 }, { passive: true });
 // Partager la page affichée (image), par e-mail ou messagerie, via le menu de partage de l'appareil
@@ -1555,7 +1578,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.6";
+const APPV = "v2.7";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
