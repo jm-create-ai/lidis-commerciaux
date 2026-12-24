@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>LIDIS : ouverture de compte</title>
+<link rel="icon" href="icon-192.png">
+<style>
+/* Page ouverte par l'ADV depuis l'e-mail d'un nouveau dossier. La clé du lien (après #) est vérifiée par le script de suivi. */
+@font-face{font-family:Montserrat;src:url(fonts/montserrat-latin-500-normal.woff2);font-weight:500}
+@font-face{font-family:Montserrat;src:url(fonts/montserrat-latin-700-normal.woff2);font-weight:700}
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5fb;color:#1d2338;font:500 16px/1.45 Montserrat,Arial,sans-serif}
+header{background:#28346f;border-bottom:4px solid #f3b509;padding:14px 20px}header img{height:30px;display:block}
+main{max-width:560px;margin:0 auto;padding:24px 16px 60px}
+h1{font-size:24px;line-height:1.2;color:#28346f;margin:0 0 4px;overflow-wrap:anywhere}
+.sub{color:#5d6584;margin:0 0 18px}
+dl{display:grid;grid-template-columns:130px 1fr;gap:6px 12px;background:#fff;border:1px solid #d9deee;border-radius:14px;padding:14px 16px;margin:0 0 20px}
+dt{color:#5d6584}dd{margin:0;font-weight:700;overflow-wrap:anywhere}
+.alerte{background:#fde7e5;color:#8c1d18;border-radius:12px;padding:12px 16px;font-weight:700;margin:0 0 16px}
+label{display:block;font-weight:700;margin:0 0 6px}
+input{width:100%;min-height:52px;border:1px solid #b9c1dc;border-radius:12px;padding:10px 14px;font:700 20px Montserrat,Arial,sans-serif}
+button{width:100%;min-height:52px;margin-top:12px;border:0;border-radius:12px;background:#28346f;color:#fff;font:700 17px Montserrat,Arial,sans-serif;cursor:pointer}
+button:disabled{opacity:.6}:focus-visible{outline:3px solid #f3b509;outline-offset:2px}
+.msg{min-height:24px;font-weight:700;margin:14px 0 0}.msg.ok{color:#1f6b3a}.msg.ko{color:#b3261e}
+.test{background:#d62828;color:#fff;font-weight:700;text-align:center;padding:6px}
+</style>
+</head>
+<body>
+<header><img src="logo-white.svg" alt="LIDIS"></header>
+<main id="m"><p>Chargement du dossier…</p></main>
+<script src="config.js"></script>
+<script>
+(() => {
+  "use strict";
+  const m = document.getElementById("m"), [id, cle] = location.hash.slice(1).split(".");
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  if (/\/test\//.test(location.pathname)) { const b = document.createElement("div"); b.className = "test"; b.textContent = "VERSION DE TEST"; document.body.prepend(b); }
+  const appel = async o => {
+    const r = await fetch(LIDIS_CONFIG.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "compte", id, cle, ...o }) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error === "auth" ? "script de suivi à mettre à jour" : j.error || "réponse invalide");
+    return j;
+  };
+  const ligne = (t, v) => v ? `<dt>${t}</dt><dd>${esc(v)}</dd>` : "";
+  function affiche(j) {
+    const alerte = /^⚠/.test(j.sante || "");
+    m.innerHTML = `<h1>${esc(j.raison)}</h1><p class="sub">Dossier de ${esc(j.commercial)}</p>
+      ${alerte ? `<p class="alerte">${esc(j.sante)}</p>` : ""}
+      <dl>${ligne("Ville", j.ville)}${ligne("SIRET", j.siret)}${ligne("Site", j.site)}${ligne("Kbis", j.kbis)}${alerte ? "" : ligne("Entreprise", j.sante)}${ligne("Code client", j.code)}</dl>
+      <form id="f"><label for="c">${j.code ? "Corriger le code client" : "Code client créé dans l'ERP"}</label>
+      <input id="c" required maxlength="20" autocomplete="off" value="${esc(j.code)}"><button>${j.code ? "Corriger et prévenir le commercial" : "Compte ouvert : prévenir le commercial"}</button></form>
+      <p class="msg" id="r" role="status"></p>`;
+    const r = document.getElementById("r"), b = m.querySelector("button");
+    document.getElementById("f").onsubmit = async e => {
+      e.preventDefault(); b.disabled = true; r.className = "msg"; r.textContent = "Enregistrement…";
+      try { const k = await appel({ code: document.getElementById("c").value.trim() }); affiche(k); const n = document.getElementById("r"); n.className = "msg ok"; n.textContent = k.deja ? "Ce code était déjà enregistré." : "C'est enregistré. Le commercial est prévenu par e-mail."; }
+      catch (err) { b.disabled = false; r.className = "msg ko"; r.textContent = "Enregistrement impossible : " + err.message + "."; }
+    };
+  }
+  if (!id || !cle) { m.innerHTML = "<h1>Lien incomplet</h1><p>Ouvrez cette page depuis le bouton de l'e-mail « Nouveau client à créer ».</p>"; return; }
+  appel({}).then(affiche).catch(err => { m.innerHTML = `<h1>Dossier indisponible</h1><p>${esc(err.message)}. Vérifiez votre connexion, puis rouvrez le lien de l'e-mail.</p>`; });
+})();
+</script>
+</body>
+</html>
