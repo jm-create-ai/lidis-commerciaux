@@ -1712,7 +1712,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.9";
+const APPV = "v2.10";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1939,11 +1939,12 @@ if (TEST) {
   document.body.appendChild(b); document.body.style.paddingBottom = "28px";
 }
 /* ---------- Création client (version de test) ----------
-   Le commercial remplit la fiche en 5 étapes, chez le client, même sans réseau. Tout est gardé dans la tablette
+   Le commercial remplit la fiche en 6 étapes, chez le client, même sans réseau. Tout est gardé dans la tablette
    (IndexedDB, « meta/dossiers ») au fur et à mesure. À l'envoi, le script de suivi range le dossier dans un
    dossier Drive privé, envoie le dossier complet à l'ADV et la fiche livraison à la logistique, puis la tablette
    efface les pièces, photos et signature. Sans réseau, le dossier attend et part à la mise à jour suivante. */
 const CL = {
+  sites: ["Bordeaux", "Hautefort", "Montauban"], // le script envoie le dossier à l'adresse du site choisi
   activites: ["Boulangerie", "Alimentation", "Tabac", "Station", "GMS", "Autres"],
   jours: ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"],
   creneaux: ["Comme les horaires d'ouverture", "Avant 7 h", "7 h – 10 h", "10 h – 12 h", "12 h – 14 h", "14 h – 17 h", "Après 17 h"],
@@ -1952,9 +1953,10 @@ const CL = {
   // Rappels affichés à l'étape 2 (non modifiables par le commercial)
   reglement: ["Règlement par virement ou prélèvement", "LCR non acceptée", "28 jours nets date de facture",
     "Acompte de 50 % par virement pour une première commande d'au moins 1 000 € TTC"],
-  steps: ["Client", "Adresses & règlement", "Livraison", "E-mails & site", "Pièces & signature"]
+  steps: ["Client", "Adresses & règlement", "Livraison", "E-mails & site", "Récapitulatif", "Pièces & signature"]
 };
-let dossiers = [], dCur = null, dStep = 0, cgvDoc = null;
+let dossiers = [], dCur = null, dStep = 0, dRetour = false; // dRetour : une étape est corrigée depuis le récapitulatif
+const RECAP = 4, SIGNATURE = 5;
 const dSave = async () => { if (dCur) dCur.updated = Date.now(); await put("meta", "dossiers", dossiers); };
 const dNew = () => ({ id: "D" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), created: Date.now(), updated: Date.now(), status: "brouillon",
   f: { activite: "", livIdem: true, facIdem: true, horaires: {}, creneaux: [CL.creneaux[0]], sansLiv: [], consignes: [], qualite: "Gérant" }, ph: {}, sig: "", gps: null });
@@ -2114,10 +2116,10 @@ function dossiersPerdus() {
   return l.length ? `<p><strong>Vous avez ${l.join(" et ")} : ils seront effacés aussi. Terminez-les avant de vous déconnecter.</strong></p>` : "";
 }
 
-/* Formulaire en 5 étapes */
+/* Formulaire en 6 étapes */
 function openClient(d) {
   dCur = d || dNew(); if (!d) dossiers.push(dCur);
-  dStep = Math.min(dCur.step || 0, 4);
+  dStep = Math.min(dCur.step || 0, SIGNATURE); dRetour = false; $("cNext").onclick = nextHandler;
   $("clientv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ c: 1 }, "");
   drawStep(); track("client", null, d ? "reprise" : "nouveau");
 }
@@ -2141,6 +2143,7 @@ const adr = (p, label) => `<h4>${label}</h4>${inp(p + "Adresse", "Adresse", { re
 function stepHtml(n) {
   const f = F();
   if (n === 0) return `<h3>Le client</h3>
+    <h4>Site LIDIS de rattachement *</h4>${chips("site", CL.sites)}
     <div class="row">${inp("siret", "N° SIRET", { req: 1, im: "numeric", ph: "14 chiffres" })}<button type="button" id="cSiret" class="primary">Rechercher</button></div>
     <p class="hint" id="cSiretMsg">Avec du réseau, la recherche remplit la dénomination, le SIREN, la TVA et l'adresse depuis l'annuaire officiel des entreprises.</p>
     ${inp("raison", "Dénomination sociale", { req: 1 })}${inp("siren", "SIREN", { im: "numeric", half: 1 })}${inp("tva", "N° TVA intracommunautaire", { half: 1 })}
@@ -2149,6 +2152,7 @@ function stepHtml(n) {
     <h4>Activité *</h4>${chips("activite", CL.activites)}${inp("enseigne", "Enseigne" + (f.activite === "GMS" ? " (obligatoire pour une GMS)" : ""), { req: f.activite === "GMS" })}
     ${inp("telFixe", "Téléphone fixe", { type: "tel", half: 1 })}${inp("telPort", "Portable", { type: "tel", half: 1 })}
     ${inp("email", "E-mail principal", { req: 1, type: "email" })}
+    <p class="hint">Les conditions générales de vente partent à cette adresse dès que vous touchez « Suivant ».</p>
     ${inp("idFacture", "Adresse de facturation électronique (si connue)", { ph: "Identifiant de réception des factures électroniques" })}`;
   if (n === 1) return `<h3>Adresses et règlement</h3>
     ${tog("livIdem", "Livraison à l'adresse du magasin")}${f.livIdem ? "" : adr("liv", "Adresse de livraison")}
@@ -2182,12 +2186,15 @@ function stepHtml(n) {
     <div class="row">${inp("mailCata", "E-mail pour les catalogues", { type: "email" })}${same("mailCata")}</div>
     <h4>4. Accès au e-commerce LIDIS *</h4><p class="hint">Le client souhaite-t-il passer ses commandes sur le site ?</p>${chips("ecommerce", ["Oui", "Non"])}`;
   }
+  if (n === RECAP) return recapHtml();
   return `<h3>Pièces et signature</h3>
     ${photo("kbis", "Kbis de moins de 3 mois", false, true)}
     ${dCur.ph.kbis ? "" : `<p class="hint">Pas de Kbis sous la main ? Envoyez le dossier sans : l'app vous rappellera de l'ajouter.</p>`}${photo("autre", "Autre pièce (facultatif)", false, true)}
     <p class="hint">✓ Le RIB a déjà été fourni à l'étape 2.</p>
     <h4>Conditions générales de vente</h4><div class="cgv" id="cCgv"><p class="hint">Chargement des CGV…</p></div>
+    <p class="hint">${esc(cgvMailTxt(dCur))}</p>
     ${tog("cgvOk", "Le client a lu et accepte les conditions générales de vente *")}
+    ${f._resigner && !dCur.sig ? '<p class="hint warn">La fiche a changé après la signature : le client doit signer à nouveau.</p>' : ""}
     ${inp("sigNom", "Nom du signataire", { req: 1 })}<h4>Qualité *</h4>${chips("qualite", CL.qualites)}
     <h4>Signature du client *</h4><div class="sigw"><canvas id="cSig"></canvas><button type="button" id="cSigX">Effacer</button></div>
     <p class="hint">Une seule signature vaut pour la fiche de création et les CGV.</p>`;
@@ -2195,6 +2202,7 @@ function stepHtml(n) {
 function missing(n) {
   const f = F(), m = [], need = (c, t) => { if (!c) m.push(t); };
   if (n === 0) {
+    need(CL.sites.includes(f.site), "site de rattachement");
     need(siretOk(f.siret), "SIRET valide (14 chiffres)"); need(f.raison, "dénomination sociale"); need(f.adresse && f.cp && f.ville, "adresse complète");
     need(f.responsable, "responsable"); need(f.activite, "activité"); need(f.activite !== "GMS" || f.enseigne, "enseigne"); need(mailOk(f.email), "e-mail principal valide");
     need(telOk(f.telFixe) || telOk(f.telPort), "un téléphone");
@@ -2211,22 +2219,54 @@ function missing(n) {
     need(mailOk(f.mailExploit), "e-mail d'exploitation");
     for (const k of ["mailCompta", "mailCata"]) if (f[k] && !mailOk(f[k])) m.push("e-mail " + (k === "mailCompta" ? "de comptabilité" : "catalogues") + " valide");
     need(f.ecommerce, "accès au e-commerce LIDIS (oui ou non)");
-  } else {
-    need(f.cgvOk, "acceptation des CGV"); need(f.sigNom, "nom du signataire"); need(f.qualite, "qualité du signataire"); need(dCur.sig, "signature");
+  } else if (n === SIGNATURE) {
+    need(dCur.cgv && f.cgvOk, "acceptation des CGV"); need(f.sigNom, "nom du signataire"); need(f.qualite, "qualité du signataire"); need(dCur.sig, "signature");
   }
   return m;
 }
+// Ce que le client relit avant de signer, avec un retour direct à l'étape à corriger
+function recapHtml() {
+  const f = F(), adresse = (a, c, v) => [a, [c, v].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  const bloc = (n, titre, lignes) => `<section class="recap"><header><b>${titre}</b><button type="button" class="linkbtn" data-goto="${n}" aria-label="Modifier : ${titre}">Modifier</button></header>
+    <dl>${lignes.filter(l => l[1]).map(l => `<dt>${l[0]}</dt><dd>${esc(l[1])}</dd>`).join("")}</dl></section>`;
+  const horaires = CL.jours.filter(j => (f.horaires || {})[j]).map(j => j + " " + f.horaires[j]).join(", ");
+  return `<h3>Récapitulatif</h3><p class="hint">À relire avec le client avant sa signature.</p>
+    ${bloc(0, "Client", [["Site LIDIS", f.site], ["Société", f.raison], ["Enseigne", f.enseigne], ["SIRET", f.siret], ["N° TVA", f.tva], ["Activité", f.activite], ["Adresse", adresse(f.adresse, f.cp, f.ville)],
+      ["Responsable", f.responsable], ["Téléphone", [f.telFixe, f.telPort].filter(Boolean).join(", ")], ["E-mail", f.email], ["Facturation électronique", f.idFacture]])}
+    ${bloc(1, "Adresses et règlement", [["Livraison", f.livIdem ? "Adresse du magasin" : adresse(f.livAdresse, f.livCp, f.livVille)],
+      ["Facturation", f.facIdem ? "Adresse du magasin" : f.facSociete + ", " + adresse(f.facAdresse, f.facCp, f.facVille)], ["Horaires", horaires || "Non renseignés"],
+      ["Règlement", f.mode], ["Conditions", CL.reglement.join(" ; ")], ["Titulaire", f.titulaire], ["IBAN", fmtIban(f.iban)], ["BIC", f.bic]])}
+    ${bloc(2, "Livraison", [["Créneaux", (f.creneaux || []).join(", ")], ["Pas de livraison", (f.sansLiv || []).join(", ")], ["Consignes", (f.consignes || []).join(", ")],
+      ["Commentaire", f.commentaire], ["Réception", [f.recepNom, f.recepTel].filter(Boolean).join(", ")], ["Position", dCur.gps ? "Enregistrée" : ""]])}
+    ${bloc(3, "E-mails et site", [["Alertes produits", f.mailQualite], ["SMS de crise", [f.nomCrise, f.smsCrise].filter(Boolean).join(", ")], ["Factures", [f.mailExploit, f.mailCompta].filter(Boolean).join(", ")],
+      ["Catalogues", f.mailCata], ["Accès au e-commerce", f.ecommerce]])}`;
+}
+// Une réponse modifiée après la signature : ce que le client a signé n'est plus la fiche, il doit signer à nouveau
+function ficheModifiee() { if (dStep < SIGNATURE && dCur.sig) { dCur.sig = ""; F()._resigner = true; } }
+function askDelete(d) {
+  $("mt").textContent = "Supprimer ce dossier ?";
+  $("mBody").innerHTML = `<p>Le dossier ${d.f.raison ? "de <b>" + esc(d.f.raison) + "</b>" : "en cours"} sera effacé de la tablette, avec ses photos. Il n'a pas été envoyé à l'ADV : il ne pourra pas être récupéré.</p>
+    <div class="mrow"><button type="button" id="dNo">Garder</button><button type="button" class="danger" id="dYes">Supprimer</button></div>`;
+  const close = () => { $("ov").classList.add("hidden"); $("ok").classList.remove("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; };
+  $("ok").classList.add("hidden"); $("ok").onclick = close; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
+  $("dNo").onclick = close;
+  $("dYes").onclick = () => { clearTimeout(d._t); dossiers = dossiers.filter(x => x !== d); close(); history.back(); };
+  $("dNo").focus({ preventScroll: true });
+}
+$("cDel").onclick = () => { if (dCur) askDelete(dCur); };
 function drawStep() {
   $("cSteps").innerHTML = CL.steps.map((s, i) => `<button type="button" data-step="${i}" class="${i === dStep ? "on" : i < dStep ? "done" : ""}"><b>${i + 1}</b><span>${s}</span></button>`).join("");
   $("cBody").innerHTML = stepHtml(dStep);
   $("cPrev").classList.toggle("hidden", dStep === 0);
-  $("cNext").textContent = dStep === 4 ? "Valider et envoyer" : "Suivant ›";
+  $("cNext").textContent = dStep === SIGNATURE ? "Valider et envoyer" : dRetour ? "Revenir au récapitulatif" : dStep === RECAP ? "Le client confirme ›" : "Suivant ›";
+  $("cDel").classList.toggle("hidden", dCur.status !== "brouillon");
   $("cErr").textContent = ""; $("cBody").scrollTop = 0; $("clientv").querySelector(".cbody").scrollTop = 0;
-  if (dStep === 4) { showCgv(); initSig(); }
+  if (dStep === SIGNATURE) { showCgv(); initSig(); }
 }
 // Saisie : enregistrée à chaque frappe
 $("cBody").addEventListener("input", e => {
   const t = e.target, f = F();
+  ficheModifiee();
   if (t.dataset.k) {
     if (t.type === "checkbox") return;
     f[t.dataset.k] = t.value;
@@ -2236,7 +2276,9 @@ $("cBody").addEventListener("input", e => {
 });
 $("cBody").addEventListener("change", async e => {
   const t = e.target, f = F();
-  if (t.type === "checkbox" && t.dataset.k) { f[t.dataset.k] = t.checked; await dSave(); if (t.dataset.k === "livIdem" || t.dataset.k === "facIdem") drawStep(); return; }
+  if (t.type === "checkbox" && t.dataset.k) { f[t.dataset.k] = t.checked;
+    if (t.dataset.k === "cgvOk") dCur.cgv = t.checked ? cgvVues : null; // la version exacte que le client a eue sous les yeux
+    await dSave(); if (t.dataset.k === "livIdem" || t.dataset.k === "facIdem") drawStep(); return; }
   if (t.dataset.k === "iban" && ibanOk(t.value)) { f.iban = fmtIban(t.value); t.value = f.iban; dSave(); }
   if (t.dataset.k === "siret") { f.siret = digits(t.value); t.value = f.siret; dSave(); }
   if (t.dataset.ph && t.files && t.files[0]) {
@@ -2245,7 +2287,9 @@ $("cBody").addEventListener("change", async e => {
   }
 });
 $("cBody").addEventListener("click", async e => {
-  const f = F(), c = e.target.closest("[data-v]");
+  const f = F(), c = e.target.closest("[data-v]"), g = e.target.closest("[data-goto]");
+  if (g) { dRetour = true; dStep = dCur.step = +g.dataset.goto; dSave(); drawStep(); return; }
+  if (e.target.closest("[data-v],[data-phx],[data-same]")) ficheModifiee();
   if (c) {
     const box = c.parentElement, k = box.dataset.ck, v = c.dataset.v;
     if (box.dataset.multi === "1") { const a = new Set(f[k] || []); a.has(v) ? a.delete(v) : a.add(v); f[k] = [...a]; }
@@ -2260,19 +2304,20 @@ $("cBody").addEventListener("click", async e => {
   if (e.target.id === "cGps") return gpsHere();
   if (e.target.id === "cSigX") { dCur.sig = ""; dSave(); initSig(); }
 });
-$("cSteps").onclick = e => { const b = e.target.closest("[data-step]"); if (!b) return; const n = +b.dataset.step; if (n > dStep) return $("cNext").onclick(); dStep = dCur.step = n; drawStep(); };
-$("cPrev").onclick = () => { if (dStep > 0) { dStep = dCur.step = dStep - 1; dSave(); drawStep(); } };
+$("cSteps").onclick = e => { const b = e.target.closest("[data-step]"); if (!b || dCur.status !== "brouillon") return; const n = +b.dataset.step; if (n > dStep) return $("cNext").onclick(); dRetour = false; dStep = dCur.step = n; drawStep(); };
+$("cPrev").onclick = () => { if (dStep > 0) { dRetour = false; dStep = dCur.step = dStep - 1; dSave(); drawStep(); } };
 $("cNext").onclick = async () => {
   const m = missing(dStep);
   if (m.length) { $("cErr").textContent = "À compléter : " + m.join(", ") + "."; return; }
-  if (dStep < 4) { dStep = dCur.step = dStep + 1; await dSave(); drawStep(); return; }
-  for (let i = 0; i < 4; i++) if (missing(i).length) { dStep = dCur.step = i; drawStep(); $("cErr").textContent = "À compléter : " + missing(i).join(", ") + "."; return; }
-  const d = dCur; d.status = "attente"; d.validated = Date.now(); await dSave();
+  if (dStep === 0) sendCgv(dCur, true); // sans attendre : la saisie continue pendant l'envoi
+  if (dStep < SIGNATURE) { dStep = dCur.step = dRetour ? RECAP : dStep + 1; dRetour = false; await dSave(); drawStep(); return; }
+  for (let i = 0; i < RECAP; i++) if (missing(i).length) { dStep = dCur.step = i; drawStep(); $("cErr").textContent = "À compléter : " + missing(i).join(", ") + "."; return; }
+  const d = dCur, site = d.f.site; d.status = "attente"; $("cDel").classList.add("hidden"); d.validated = Date.now(); await dSave();
   $("cNext").disabled = true; $("cErr").textContent = "Envoi du dossier…";
   const sent = await sendDossier(d, true);
   $("cNext").disabled = false;
   $("cBody").innerHTML = sent
-    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti à l'ADV.</li><li>La fiche livraison est partie au service logistique.</li><li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
+    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti au site de ${esc(site)}.</li><li>La fiche livraison est partie au service logistique.</li>${d.clientMail ? "<li>Le client reçoit par e-mail les CGV et son acceptation signée.</li>" : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
       ${kbisOuvert(d) ? `<div class="kbis"><p><b>Il manque le Kbis</b><small>Ajoutez-le dès que vous l'avez, depuis « Mes dossiers clients ». L'app vous le rappellera.</small></p><div><button type="button" class="primary" id="cKbisMail">Le demander au client par e-mail</button></div></div>` : ""}`
     : `<div class="done"><h3>Dossier enregistré, en attente d'envoi</h3><p>${esc(d.err ? "L'envoi n'a pas abouti (" + d.err + ")." : "Pas de réseau pour l'instant.")}</p><p class="hint">Il partira tout seul à la prochaine mise à jour avec du réseau. Vous le retrouvez dans « Mes dossiers clients ».</p></div>`;
   if ($("cKbisMail")) $("cKbisMail").onclick = () => kbisMail(d);
@@ -2297,7 +2342,7 @@ async function siretLookup() {
       adresse: rue || f.adresse, cp: et.code_postal || f.cp, ville: et.libelle_commune || f.ville, enseigne: f.enseigne || (et.liste_enseignes || [])[0] || "" });
     const dir = (e.dirigeants || []).find(x => x.nom); if (dir && !f.responsable) f.responsable = [dir.prenoms, dir.nom].filter(Boolean).join(" ");
     if (et.etat_administratif === "F") f._ferme = true;
-    await dSave(); drawStep();
+    ficheModifiee(); await dSave(); drawStep();
     $("cSiretMsg").textContent = et.etat_administratif === "F" ? "Attention : cet établissement est indiqué comme fermé dans l'annuaire." : "✓ Informations remplies depuis l'annuaire : vérifiez-les.";
   } catch (err) { msg.textContent = "Recherche impossible (" + (err.message || "réseau") + ") : saisissez à la main."; }
 }
@@ -2312,9 +2357,15 @@ function gpsHere() {
   { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
 }
 // CGV : PDF « CGV… » du dossier d'administration, gardé dans la tablette pour être lu sans réseau
+// La case d'acceptation reste bloquée tant que les CGV ne sont pas à l'écran.
+let cgvVues = null;
 async function showCgv() {
-  const box = $("cCgv"), c = await get("meta", "cgv");
-  if (!c || !c.blob) { box.innerHTML = '<p class="hint warn">Les CGV ne sont pas encore dans la tablette : faites une mise à jour en Wi-Fi.</p>'; return; }
+  const box = $("cCgv"), d = dCur, caseOk = $("cBody").querySelector('[data-k="cgvOk"]');
+  const bloque = b => { caseOk.disabled = b; caseOk.closest(".tog").classList.toggle("off", b); if (b) { caseOk.checked = d.f.cgvOk = false; d.cgv = null; dSave(); } };
+  cgvVues = null; caseOk.disabled = true; caseOk.closest(".tog").classList.add("off");
+  const c = await get("meta", "cgv");
+  if (!box.isConnected) return;
+  if (!c || !c.blob) { bloque(true); box.innerHTML = '<p class="hint warn">Les CGV ne sont pas encore dans la tablette : faites une mise à jour en Wi-Fi.</p>'; return; }
   try {
     const doc = await pdfFrom(c.blob, "bg"); box.innerHTML = "";
     const w = Math.min(box.clientWidth || 700, 900);
@@ -2324,7 +2375,10 @@ async function showCgv() {
       await pg.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise; box.appendChild(cv);
     }
     doc.destroy();
-  } catch (e) { box.innerHTML = '<p class="hint warn">CGV illisibles sur cet appareil.</p>'; reportError("CGV", e); }
+    if (!box.isConnected) return;
+    if (d.f.cgvOk && (!d.cgv || d.cgv.sha256 !== c.sha256)) bloque(true); // CGV remplacées depuis l'acceptation : à accepter à nouveau
+    cgvVues = { id: c.id, name: c.name, sha256: c.sha256 }; bloque(false);
+  } catch (e) { if (!box.isConnected) return; bloque(true); box.innerHTML = '<p class="hint warn">CGV illisibles sur cet appareil.</p>'; reportError("CGV", e); }
 }
 // Signature au doigt
 function initSig() {
@@ -2338,7 +2392,29 @@ function initSig() {
   const pt = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
   cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); last = pt(e); e.preventDefault(); };
   cv.onpointermove = e => { if (!last) return; const p = pt(e); cx.beginPath(); cx.moveTo(...last); cx.lineTo(...p); cx.stroke(); last = p; e.preventDefault(); };
-  cv.onpointerup = cv.onpointercancel = () => { if (!last) return; last = null; dCur.sig = cv.toDataURL("image/png"); dSave(); };
+  cv.onpointerup = cv.onpointercancel = () => { if (!last) return; last = null; dCur.sig = cv.toDataURL("image/png"); delete dCur.f._resigner; dSave(); };
+}
+
+/* CGV envoyées au client dès que son adresse est connue (fin de l'étape 1), pour qu'il puisse les lire avant de signer.
+   Le second e-mail, CGV et acceptation signée, part du script à la réception du dossier. Sans réseau, l'envoi attend ;
+   si le dossier est validé entre-temps, seul le second part. d.cgvMail = { to, st: « envoi », « attente », « ok », at, err } */
+const cgvMailTxt = d => { const m = d.cgvMail; return !m ? "" : m.st === "ok" ? `✓ CGV envoyées à ${m.to} le ${new Date(m.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}.` : m.st === "envoi" ? `Envoi des CGV à ${m.to} en cours.` : `Les CGV ne sont pas encore parties à ${m.to}${m.err ? " (" + m.err + ")" : ""} : le client les recevra au plus tard avec son dossier signé.`; };
+const cgvEnvois = new Set();
+async function sendCgv(d, interactive) {
+  const to = String(d.f.email || "").trim();
+  if (!mailOk(to) || cgvEnvois.has(d.id) || (d.cgvMail && d.cgvMail.st === "ok" && d.cgvMail.to === to)) return;
+  cgvEnvois.add(d.id); d.cgvMail = { to, st: navigator.onLine ? "envoi" : "attente" };
+  try {
+    if (!navigator.onLine) return;
+    const tok = interactive ? await getToken() : (token && tokenExp > Date.now() + 60000 ? token : null), c = await get("meta", "cgv");
+    if (!tok || !c) { d.cgvMail = { to, st: "attente", err: c ? "" : "CGV absentes de la tablette" }; return; }
+    const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token: tok, action: "cgv", id: d.id, test: TEST, to, raison: d.f.raison || "", cgv: { id: c.id, sha256: c.sha256 } }) });
+    const j = await r.json();
+    if (!j || !j.ok) throw new Error((j && j.error) || "réponse invalide");
+    if (!j.cgv) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien envoyer
+    d.cgvMail = { to, st: "ok", at: Date.now() };
+  } catch (e) { d.cgvMail = { to, st: "attente", err: e.message || "erreur" }; reportError("CGV client", e); }
+  finally { cgvEnvois.delete(d.id); if (dossiers.includes(d) && d.status !== "envoye") await put("meta", "dossiers", dossiers); }
 }
 
 /* Envoi au script de suivi. Renvoie true si le dossier est parti. */
@@ -2349,17 +2425,17 @@ async function sendDossier(d, interactive) {
   try {
     const tok = interactive ? await getToken() : (token && tokenExp > Date.now() + 60000 ? token : null);
     if (!tok) { d.status = "attente"; return false; }
-    const c = await get("meta", "cgv");
     const payload = { id: d.id, test: TEST, commercial: ls.get("email") || "", created: d.created, validated: d.validated || Date.now(),
       f: Object.fromEntries(Object.entries(d.f).filter(([k]) => !k.startsWith("_"))), ph: d.ph, sig: d.sig, gps: d.gps,
-      cgv: c ? { id: c.id, name: c.name, sha256: c.sha256 } : null, reglement: CL.reglement, appv: APPV };
+      cgv: d.cgv || null, cgvEnvoyees: d.cgvMail && d.cgvMail.st === "ok" ? d.cgvMail.at : 0, reglement: CL.reglement, appv: APPV };
     const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token: tok, action: "dossier", dossier: payload }) });
     const j = await r.json();
     if (!j || !j.ok) throw new Error(j && j.error === "auth" ? "session expirée" : (j && j.error) || "réponse invalide");
     if (!j.folder) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
     // Envoyé : on ne garde que le résumé, jamais les pièces, photos ni signature (et l'e-mail du client tant que son Kbis manque, pour le lui demander)
     const sansKbis = !payload.ph.kbis;
-    Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", folder: j.folder || "" });
+    Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", folder: j.folder || "", clientMail: !!j.client });
+    delete d.cgv; delete d.cgvMail;
     d.f = { raison: d.f.raison, ville: d.f.ville, siret: d.f.siret, ...(sansKbis ? { email: d.f.email } : {}) };
     if (sansKbis) d.kbis = { st: "du", at: Date.now() };
     track("client", null, "envoyé");
@@ -2370,6 +2446,7 @@ async function sendDossier(d, interactive) {
   } finally { d._sending = false; await dSave(); renderDossiers(); }
 }
 async function sendPending() {
+  for (const d of dossiers) if (d.status === "brouillon" && d.cgvMail && d.cgvMail.st !== "ok") await sendCgv(d, false);
   for (const d of dossiers) if (d.status === "attente" || d.status === "erreur") await sendDossier(d, false);
   for (const d of dossiers) if (kbisOuvert(d) && d.kbis.st !== "du") await sendKbis(d, false);
 }

@@ -265,13 +265,17 @@ body[data-view=home] .foot.out{margin-top:30px}
 .st{font-style:normal;font-size:13px;border-radius:8px;padding:3px 9px;white-space:nowrap}.st.ok{background:#e7f4ec;color:#1f6b3a}.st.wait{background:#fff3d6;color:#8a5a00}.st.draft{background:#ececf1;color:#5d6584}.st.err{background:#fde7e5;color:#b3261e}.st.due{background:var(--gold);color:var(--navy);font-weight:700}
 .kbis{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;background:var(--card);border:1px solid var(--line);border-left:6px solid var(--gold);border-radius:14px;padding:12px 16px;margin:0 0 14px}
 .kbis p{flex:1 1 240px;margin:0}.kbis small{display:block;color:var(--mute)}.kbis div{display:flex;gap:8px}.done+.kbis{margin-top:14px}
+.recap{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 16px 12px;margin:0 0 10px}
+.recap header{display:flex;justify-content:space-between;align-items:center}.recap header b{color:var(--navy);font-size:16px}
+.recap dl{display:grid;grid-template-columns:minmax(110px,34%) 1fr;gap:5px 12px;margin:4px 0 0;font-size:15px}.recap dt{color:var(--mute)}.recap dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.tog.off{opacity:.55}
 .phb.alt{background:var(--band);color:var(--navy)}
 #clientv{background:var(--bg);z-index:31}
 .csteps{display:flex;gap:4px;padding:8px 10px;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto}
 .csteps button{flex:1;min-width:0;min-height:44px;padding:0 6px;display:flex;align-items:center;gap:6px;justify-content:center;font-size:13px;border:none;background:transparent;color:var(--mute)}
 .csteps b{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--band);color:var(--navy);flex:none}
 .csteps .on{color:var(--navy)}.csteps .on b{background:var(--navy);color:#fff}.csteps .done b{background:#1f6b3a;color:#fff}
-@media(max-width:700px){.csteps span{display:none}.csteps .on span{display:inline}}
+@media(max-width:700px){.csteps span{display:none}.csteps .on{flex:0 0 auto}.csteps .on span{display:inline}}
 .cbody{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
 #cBody h3{font-size:20px;color:var(--navy);margin:6px 0 12px}#cBody h4{font-size:15px;margin:18px 0 8px}
 #cBody{display:block}
@@ -422,7 +426,7 @@ body:has(#testBand) #eBody{padding-bottom:70px}
 </div>
 
 <div class="viewer clientv hidden" id="clientv" role="dialog" aria-modal="true" aria-label="Nouveau client">
-  <div class="vbar"><button id="cClose" aria-label="Fermer">‹ Retour</button><b>Nouveau client</b></div>
+  <div class="vbar"><button id="cClose" aria-label="Fermer">‹ Retour</button><b>Nouveau client</b><button id="cDel" class="hidden">Supprimer</button></div>
   <div class="csteps" id="cSteps"></div>
   <div class="cbody"><div class="swrap" id="cBody"></div></div>
   <div class="cfoot"><p class="cerr" id="cErr"></p><div class="cbtns"><button id="cPrev">‹ Précédent</button><button class="primary" id="cNext">Suivant ›</button></div></div>
