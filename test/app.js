@@ -1712,7 +1712,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.11";
+const APPV = "v2.12";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2000,20 +2000,23 @@ function readPhoto(file, max = 1600) {
 function renderDossiers() {
   const box = $("dossiers"); if (!box) return;
   renderHome();
-  renderKbis();
+  renderKbis(); renderComptes();
   // Les Kbis à ajouter restent en tête, même anciens : la limite de 12 ne doit jamais les cacher
   const list = dossiers.slice().sort((a, b) => kbisOuvert(b) - kbisOuvert(a) || b.updated - a.updated).filter((d, i) => i < 12 || kbisOuvert(d));
   box.classList.toggle("hidden", !list.length);
   box.innerHTML = list.length ? `<h3>Mes dossiers clients</h3>` + list.map(d => {
-    const [lab, cls] = kbisOuvert(d) ? kbisLabel(d) : statusLabel(d), nm = d.f.raison || d.f.enseigne || "Nouveau client";
-    return `<button class="dos" data-dos="${esc(d.id)}"><span><b>${esc(nm)}</b><small>${esc(d.f.ville || "")}${d.f.ville ? " · " : ""}${new Date(d.updated).toLocaleDateString("fr-FR")}</small></span><em class="st ${cls}">${esc(lab)}</em></button>`;
+    const [lab, cls] = kbisOuvert(d) ? kbisLabel(d) : d.code ? ["Compte ouvert", "ok"] : statusLabel(d), nm = d.f.raison || d.f.enseigne || "Nouveau client";
+    return `<button class="dos" data-dos="${esc(d.id)}"><span><b>${esc(nm)}</b><small>${esc(d.f.ville || "")}${d.f.ville ? " · " : ""}${new Date(d.updated).toLocaleDateString("fr-FR")}${d.code ? " · code client " + esc(d.code) : ""}</small></span><em class="st ${cls}">${esc(lab)}</em></button>`;
   }).join("") : "";
 }
 $("dossiers").onclick = e => {
   const b = e.target.closest("[data-dos]"); if (!b) return;
   const d = dossiers.find(x => x.id === b.dataset.dos); if (!d) return;
   if (kbisOuvert(d)) return askKbis(d);
-  if (d.status === "envoye") return alert2(`Dossier envoyé le ${new Date(d.sentAt).toLocaleString("fr-FR")}. Les pièces et la signature ont été effacées de la tablette.`);
+  if (d.status === "envoye") {
+    alert2(""); $("mt").textContent = kbisNom(d);
+    $("mBody").innerHTML = `<p>Dossier envoyé le ${new Date(d.sentAt).toLocaleString("fr-FR")}. Les pièces et la signature ont été effacées de la tablette.</p>${suiviHtml(d)}`; return;
+  }
   if (d.status === "attente" || d.status === "erreur") return askSend(d);
   openClient(d);
 };
@@ -2025,6 +2028,27 @@ function askSend(d) {
   $("ok").textContent = "Fermer"; $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
   $("dSendNow").onclick = async () => { $("dMsg").textContent = "Envoi…"; const r = await sendDossier(d, true); $("dMsg").textContent = r ? "Dossier envoyé." : "Envoi impossible : " + (d.err || "pas de réseau") + "."; };
   $("dEdit").onclick = () => { $("ok").onclick(); d.status = "brouillon"; dSave(); openClient(d); };
+}
+
+/* Suite donnée au dossier : code client saisi par l'ADV (page compte.html, ouverte depuis son e-mail) et résultat de la
+   vérification de l'entreprise au BODACC, faite par le script à la réception. Celle-ci n'apparaît que dans la fenêtre du
+   dossier, jamais sur l'accueil ni à la fin de la saisie : le client peut regarder l'écran. */
+const suiviHtml = d => `${d.status === "envoye" ? `<p><b>${d.code ? "Compte ouvert, code client " + esc(d.code) : "Compte pas encore ouvert par l'ADV"}</b></p>` : ""}
+  ${d.sante ? `<p class="sante${/^⚠/.test(d.sante) ? " al" : ""}">${esc(d.sante)}</p>` : ""}`;
+function renderComptes() {
+  const box = $("cptRap"), l = dossiers.filter(d => d.code && !d.codeVu);
+  box.classList.toggle("hidden", !l.length);
+  box.innerHTML = l.length ? `<p>${l.map(d => `<b>Compte ouvert : ${esc(kbisNom(d))}</b><small>Code client ${esc(d.code)}, vous pouvez passer commande</small>`).join("")}</p><div><button type="button" id="cptVu">Vu</button></div>` : "";
+  if (l.length) $("cptVu").onclick = async () => { for (const d of l) d.codeVu = true; await put("meta", "dossiers", dossiers); renderDossiers(); };
+}
+async function syncComptes() {
+  const l = dossiers.filter(d => d.status === "envoye" && (!d.code || Date.now() - d.sentAt < 60 * DAY)).slice(-100); // un code récent peut encore être corrigé
+  if (!l.length || !navigator.onLine || !token || tokenExp < Date.now() + 60000) return;
+  try {
+    const j = await viaScript("comptes", { ids: l.map(d => d.id) }), c = j.comptes || {}; let n = 0; // ancien script : pas de « comptes »
+    for (const d of l) if (c[d.id] && c[d.id] !== d.code) { d.code = c[d.id]; d.codeVu = false; n++; }
+    if (n) { await put("meta", "dossiers", dossiers); renderDossiers(); }
+  } catch (e) { reportError("Comptes ouverts", e); }
 }
 
 /* Kbis ajouté après coup : le dossier part sans attendre, puis l'app le réclame.
@@ -2059,6 +2083,7 @@ function askKbis(d) {
   const p = d.ph && d.ph.kbis, close = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
   $("mt").textContent = "Kbis : " + kbisNom(d);
   $("mBody").innerHTML = `<p>Dossier envoyé le ${new Date(d.sentAt).toLocaleDateString("fr-FR")} sans Kbis. ${p ? "Le Kbis est dans la tablette, il reste à l'envoyer." : "Ajoutez-le ici : il rejoint le dossier et part à l'ADV."}</p>
+    ${suiviHtml(d)}
     ${d.kbis.err && d.kbis.st === "erreur" ? `<p class="hint warn">L'envoi n'a pas abouti (${esc(d.kbis.err)}).</p>` : ""}
     <div class="ph"><div class="phl"><b>Kbis de moins de 3 mois</b><small>${p ? "✓ " + (p.type === "application/pdf" ? esc(p.name) : "photo enregistrée") : "Pas encore fourni"}</small></div>
       ${p && p.type !== "application/pdf" ? `<img src="${p.data}" alt="">` : ""}
@@ -2434,7 +2459,7 @@ async function sendDossier(d, interactive) {
     if (!j.folder) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
     // Envoyé : on ne garde que le résumé, jamais les pièces, photos ni signature (et l'e-mail du client tant que son Kbis manque, pour le lui demander)
     const sansKbis = !payload.ph.kbis;
-    Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", folder: j.folder || "", clientMail: !!j.client });
+    Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", folder: j.folder || "", clientMail: !!j.client, sante: j.sante || "" });
     delete d.cgv; delete d.cgvMail;
     d.f = { raison: d.f.raison, ville: d.f.ville, siret: d.f.siret, ...(sansKbis ? { email: d.f.email } : {}) };
     if (sansKbis) d.kbis = { st: "du", at: Date.now() };
@@ -2449,6 +2474,7 @@ async function sendPending() {
   for (const d of dossiers) if (d.status === "brouillon" && d.cgvMail && d.cgvMail.st !== "ok") await sendCgv(d, false);
   for (const d of dossiers) if (d.status === "attente" || d.status === "erreur") await sendDossier(d, false);
   for (const d of dossiers) if (kbisOuvert(d) && d.kbis.st !== "du") await sendKbis(d, false);
+  await syncComptes();
 }
 async function loadCgv(all) {
   const f = all.filter(x => x.admin && /^cgv/i.test(x.name) && (x.mimeType === "application/pdf" || /\.pdf$/i.test(x.name))).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
@@ -2481,7 +2507,7 @@ addEventListener("online", () => sendPending());
   have = new Set(await keys("files")); await loadThumbs();
   $("state").textContent = stateText();
   if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "App non configurée : l'ID client Google manque."; return; }
-  showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack();
+  showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack(); syncComptes();
   setTimeout(background, 4000); // reprend les tâches de fond interrompues (aperçus, premières pages, index)
 })();
 })();

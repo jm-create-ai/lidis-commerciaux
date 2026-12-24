@@ -269,6 +269,7 @@ body[data-view=home] .foot.out{margin-top:30px}
 .recap header{display:flex;justify-content:space-between;align-items:center}.recap header b{color:var(--navy);font-size:16px}
 .recap dl{display:grid;grid-template-columns:minmax(110px,34%) 1fr;gap:5px 12px;margin:4px 0 0;font-size:15px}.recap dt{color:var(--mute)}.recap dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .tog.off{opacity:.55}
+.kbis.cpt{border-left-color:#1f6b3a}.sante{font-weight:600}.sante.al{background:#fde7e5;color:#8c1d18;border-radius:12px;padding:10px 14px}
 .phb.alt{background:var(--band);color:var(--navy)}
 #clientv{background:var(--bg);z-index:31}
 .csteps{display:flex;gap:4px;padding:8px 10px;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto}
@@ -381,6 +382,7 @@ body:has(#testBand) #eBody{padding-bottom:70px}
   <div id="home">
     <button id="hSearch" class="hsearch" type="button">Rechercher un catalogue, un produit, un fournisseur…</button>
     <div class="kbis hidden" id="kbisRap" role="status"></div>
+    <div class="kbis cpt hidden" id="cptRap" role="status"></div>
     <nav class="menus" id="menus" aria-label="Menus"></nav>
     <section id="hRecents" aria-label="Derniers documents ouverts"></section>
     <div class="dossiers hidden" id="dossiers"></div>
