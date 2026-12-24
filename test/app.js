@@ -1712,7 +1712,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.10";
+const APPV = "v2.11";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1950,8 +1950,8 @@ const CL = {
   creneaux: ["Comme les horaires d'ouverture", "Avant 7 h", "7 h – 10 h", "10 h – 12 h", "12 h – 14 h", "14 h – 17 h", "Après 17 h"],
   consignes: ["Code / digicode", "Interphone", "Accès poids lourd difficile", "Stationnement difficile", "Livrer en réserve", "Chambre froide", "Reprise palettes"],
   qualites: ["Gérant", "Responsable", "Directeur", "Associé"],
-  // Rappels affichés à l'étape 2 (non modifiables par le commercial)
-  reglement: ["Règlement par virement ou prélèvement", "LCR non acceptée", "28 jours nets date de facture",
+  // Rappels affichés à l'étape 2 (non modifiables par le commercial). Délai : article 9.1 des CGV, à garder identique
+  reglement: ["Règlement par virement ou prélèvement", "LCR non acceptée", "Paiement à 30 jours à compter de la date d'émission de la facture",
     "Acompte de 50 % par virement pour une première commande d'au moins 1 000 € TTC"],
   steps: ["Client", "Adresses & règlement", "Livraison", "E-mails & site", "Récapitulatif", "Pièces & signature"]
 };
@@ -2317,7 +2317,7 @@ $("cNext").onclick = async () => {
   const sent = await sendDossier(d, true);
   $("cNext").disabled = false;
   $("cBody").innerHTML = sent
-    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti au site de ${esc(site)}.</li><li>La fiche livraison est partie au service logistique.</li>${d.clientMail ? "<li>Le client reçoit par e-mail les CGV et son acceptation signée.</li>" : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
+    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti au site de ${esc(site)}.</li><li>La fiche livraison est partie au dépôt de ${esc(site)}.</li>${d.clientMail ? "<li>Le client reçoit par e-mail les CGV et son acceptation signée.</li>" : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
       ${kbisOuvert(d) ? `<div class="kbis"><p><b>Il manque le Kbis</b><small>Ajoutez-le dès que vous l'avez, depuis « Mes dossiers clients ». L'app vous le rappellera.</small></p><div><button type="button" class="primary" id="cKbisMail">Le demander au client par e-mail</button></div></div>` : ""}`
     : `<div class="done"><h3>Dossier enregistré, en attente d'envoi</h3><p>${esc(d.err ? "L'envoi n'a pas abouti (" + d.err + ")." : "Pas de réseau pour l'instant.")}</p><p class="hint">Il partira tout seul à la prochaine mise à jour avec du réseau. Vous le retrouvez dans « Mes dossiers clients ».</p></div>`;
   if ($("cKbisMail")) $("cKbisMail").onclick = () => kbisMail(d);
