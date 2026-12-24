@@ -262,7 +262,10 @@ body[data-view=home] .foot.out{margin-top:30px}
 .dossiers{margin:6px 0 4px}.dossiers h3{font-size:16px;margin:8px 2px}
 .dos{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;text-align:left;margin-bottom:6px;padding:8px 14px}
 .dos span{min-width:0}.dos b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dos small{color:var(--mute);font-weight:500}
-.st{font-style:normal;font-size:13px;border-radius:8px;padding:3px 9px;white-space:nowrap}.st.ok{background:#e7f4ec;color:#1f6b3a}.st.wait{background:#fff3d6;color:#8a5a00}.st.draft{background:#ececf1;color:#5d6584}.st.err{background:#fde7e5;color:#b3261e}
+.st{font-style:normal;font-size:13px;border-radius:8px;padding:3px 9px;white-space:nowrap}.st.ok{background:#e7f4ec;color:#1f6b3a}.st.wait{background:#fff3d6;color:#8a5a00}.st.draft{background:#ececf1;color:#5d6584}.st.err{background:#fde7e5;color:#b3261e}.st.due{background:var(--gold);color:var(--navy);font-weight:700}
+.kbis{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;background:var(--card);border:1px solid var(--line);border-left:6px solid var(--gold);border-radius:14px;padding:12px 16px;margin:0 0 14px}
+.kbis p{flex:1 1 240px;margin:0}.kbis small{display:block;color:var(--mute)}.kbis div{display:flex;gap:8px}.done+.kbis{margin-top:14px}
+.phb.alt{background:var(--band);color:var(--navy)}
 #clientv{background:var(--bg);z-index:31}
 .csteps{display:flex;gap:4px;padding:8px 10px;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto}
 .csteps button{flex:1;min-width:0;min-height:44px;padding:0 6px;display:flex;align-items:center;gap:6px;justify-content:center;font-size:13px;border:none;background:transparent;color:var(--mute)}
@@ -373,6 +376,7 @@ body:has(#testBand) #eBody{padding-bottom:70px}
 <main class="wrap hidden" id="main">
   <div id="home">
     <button id="hSearch" class="hsearch" type="button">Rechercher un catalogue, un produit, un fournisseur…</button>
+    <div class="kbis hidden" id="kbisRap" role="status"></div>
     <nav class="menus" id="menus" aria-label="Menus"></nav>
     <section id="hRecents" aria-label="Derniers documents ouverts"></section>
     <div class="dossiers hidden" id="dossiers"></div>

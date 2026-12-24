@@ -528,13 +528,14 @@ document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === 
 /* ---------- page d'accueil ----------
    L'app s'ouvre sur les menus. Pour ajouter un menu : une ligne de plus dans MENUS
    (titre, sous = petite ligne d'information, ouvre = ce que fait le toucher, voir = condition d'affichage,
-   pastille = nombre affiché en rouge, rien si 0). */
+   pastille = nombre affiché en rouge, rien si 0 ; pasLib = son libellé pour les lecteurs d'écran). */
 const trait = d => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const plur = (n, un, des) => n > 1 ? `${n} ${des}` : `${n} ${un}`;
 const MENUS = [
   { id: "catalogues", cls: "main", titre: "Catalogues", sous: () => plur(index.filter(shown).length, "document", "documents"), ouvre: () => goCat() },
   { id: "client", cls: "gold", titre: "Création client", icone: trait('<circle cx="19" cy="15" r="8"/><path d="M5 41c0-8 6-13 14-13 4 0 7 1 9 3M37 27v14M30 34h14"/>'),
-    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length; return n ? plur(n, "dossier en cours", "dossiers en cours") : "Remplir un dossier chez le client"; }, ouvre: () => openClient(null) },
+    pastille: () => kbisDus().length, pasLib: ["Kbis à ajouter", "Kbis à ajouter"],
+    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length, k = kbisDus().length; return [n ? plur(n, "dossier en cours", "dossiers en cours") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean).join(", ") || "Remplir un dossier chez le client"; }, ouvre: () => openClient(null) },
   { id: "stock", titre: "Stock & DDM", icone: trait('<path d="M6 15 24 6l18 9v19l-18 9-18-9zM6 15l18 9 18-9M24 24v19"/>'),
     sous: () => "Stock du " + new Date(stock.at).toLocaleDateString("fr-FR"), ouvre: () => openStock(), voir: () => !!stock },
   { id: "encours", titre: "Encours clients", icone: trait('<path d="M10 5h20l8 8v30H10zM30 5v8h8M31 22a8 8 0 1 0 0 11M15 26h11M15 30h11"/>'),
@@ -552,7 +553,7 @@ function fanHtml() {
 }
 let homeHtml = "", recHtml = "";
 function renderHome() {
-  const pas = m => { const n = m.pastille ? m.pastille() : 0; return n ? `<i class="pas"><span aria-hidden="true">${n > 99 ? "99+" : n}</span><span class="vh">${plur(n, "non vue", "non vues")}</span></i>` : ""; };
+  const pas = m => { const n = m.pastille ? m.pastille() : 0; return n ? `<i class="pas"><span aria-hidden="true">${n > 99 ? "99+" : n}</span><span class="vh">${plur(n, ...(m.pasLib || ["non vue", "non vues"]))}</span></i>` : ""; };
   const h = MENUS.filter(m => !m.voir || m.voir()).map(m => `<button type="button" class="menu ${m.cls || ""}" data-menu="${m.id}">${m.icone || fanHtml()}${pas(m)}<b>${esc(m.titre)}</b><small>${esc(m.sous())}</small></button>`).join("");
   if (h !== homeHtml) $("menus").innerHTML = homeHtml = h;
   const r = recentsHtml(); if (r !== recHtml) $("hRecents").innerHTML = recHtml = r;
@@ -1711,7 +1712,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.8";
+const APPV = "v2.9";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1884,7 +1885,7 @@ function askLogout() {
   $("mt").textContent = "Se déconnecter ?";
   $("mBody").innerHTML = `<p>Tous les catalogues et documents enregistrés sur cette tablette seront supprimés.</p>
     <p>Pour vous reconnecter, il faudra du réseau (Wi-Fi de préférence) et retélécharger l'ensemble des documents.</p>
-    ${off ? '<p><strong>Vous êtes actuellement sans réseau : vous ne pourrez pas vous reconnecter tout de suite.</strong></p>' : ""}
+    ${dossiersPerdus()}${off ? '<p><strong>Vous êtes actuellement sans réseau : vous ne pourrez pas vous reconnecter tout de suite.</strong></p>' : ""}
     <div class="mrow"><button id="noOut">Annuler</button><button class="danger" id="doOut">Se déconnecter</button></div>`;
   $("ok").classList.add("hidden");
   $("ov").classList.remove("hidden");
@@ -1951,7 +1952,7 @@ const CL = {
   // Rappels affichés à l'étape 2 (non modifiables par le commercial)
   reglement: ["Règlement par virement ou prélèvement", "LCR non acceptée", "28 jours nets date de facture",
     "Acompte de 50 % par virement pour une première commande d'au moins 1 000 € TTC"],
-  steps: ["Client", "Adresses & règlement", "Livraison", "E-mails", "Pièces & signature"]
+  steps: ["Client", "Adresses & règlement", "Livraison", "E-mails & site", "Pièces & signature"]
 };
 let dossiers = [], dCur = null, dStep = 0, cgvDoc = null;
 const dSave = async () => { if (dCur) dCur.updated = Date.now(); await put("meta", "dossiers", dossiers); };
@@ -1997,16 +1998,19 @@ function readPhoto(file, max = 1600) {
 function renderDossiers() {
   const box = $("dossiers"); if (!box) return;
   renderHome();
-  const list = dossiers.slice().sort((a, b) => b.updated - a.updated).slice(0, 12);
+  renderKbis();
+  // Les Kbis à ajouter restent en tête, même anciens : la limite de 12 ne doit jamais les cacher
+  const list = dossiers.slice().sort((a, b) => kbisOuvert(b) - kbisOuvert(a) || b.updated - a.updated).filter((d, i) => i < 12 || kbisOuvert(d));
   box.classList.toggle("hidden", !list.length);
   box.innerHTML = list.length ? `<h3>Mes dossiers clients</h3>` + list.map(d => {
-    const [lab, cls] = statusLabel(d), nm = d.f.raison || d.f.enseigne || "Nouveau client";
+    const [lab, cls] = kbisOuvert(d) ? kbisLabel(d) : statusLabel(d), nm = d.f.raison || d.f.enseigne || "Nouveau client";
     return `<button class="dos" data-dos="${esc(d.id)}"><span><b>${esc(nm)}</b><small>${esc(d.f.ville || "")}${d.f.ville ? " · " : ""}${new Date(d.updated).toLocaleDateString("fr-FR")}</small></span><em class="st ${cls}">${esc(lab)}</em></button>`;
   }).join("") : "";
 }
 $("dossiers").onclick = e => {
   const b = e.target.closest("[data-dos]"); if (!b) return;
   const d = dossiers.find(x => x.id === b.dataset.dos); if (!d) return;
+  if (kbisOuvert(d)) return askKbis(d);
   if (d.status === "envoye") return alert2(`Dossier envoyé le ${new Date(d.sentAt).toLocaleString("fr-FR")}. Les pièces et la signature ont été effacées de la tablette.`);
   if (d.status === "attente" || d.status === "erreur") return askSend(d);
   openClient(d);
@@ -2019,6 +2023,95 @@ function askSend(d) {
   $("ok").textContent = "Fermer"; $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
   $("dSendNow").onclick = async () => { $("dMsg").textContent = "Envoi…"; const r = await sendDossier(d, true); $("dMsg").textContent = r ? "Dossier envoyé." : "Envoi impossible : " + (d.err || "pas de réseau") + "."; };
   $("dEdit").onclick = () => { $("ok").onclick(); d.status = "brouillon"; dSave(); openClient(d); };
+}
+
+/* Kbis ajouté après coup : le dossier part sans attendre, puis l'app le réclame.
+   d.kbis = { st, at, pause, err } ; st : « du » (à ajouter), « attente » (photo prise, pas encore partie), « erreur », « ok ».
+   Rappels : pastille et liste tout de suite, bandeau sur l'accueil dès le lendemain ; « Plus tard » le masque 2 jours. */
+const KBIS_DEBUT = 1, KBIS_PAUSE = 2;
+const kbisOuvert = d => d.status === "envoye" && !!d.kbis && d.kbis.st !== "ok";
+const kbisDus = () => dossiers.filter(d => kbisOuvert(d) && d.kbis.st === "du").sort((a, b) => a.sentAt - b.sentAt);
+const kbisLabel = d => ({ du: ["Kbis à ajouter", "due"], attente: ["Kbis en attente d'envoi", "wait"], erreur: ["Kbis à renvoyer", "err"] })[d.kbis.st];
+const kbisNom = d => d.f.raison || "Dossier client";
+function renderKbis() {
+  const box = $("kbisRap"), now = Date.now();
+  const l = kbisDus().filter(d => now - d.sentAt > KBIS_DEBUT * DAY && now > (d.kbis.pause || 0));
+  box.classList.toggle("hidden", !l.length);
+  if (!l.length) { box.innerHTML = ""; return; }
+  const j = Math.floor((now - l[0].sentAt) / DAY);
+  box.innerHTML = `<p><b>${l.length > 1 ? l.length + " Kbis à ajouter" : "Kbis à ajouter : " + esc(kbisNom(l[0]))}</b><small>${l.length > 1 ? "Le plus ancien : " + esc(kbisNom(l[0])) + ", dossier" : "Dossier"} envoyé il y a ${plur(j, "jour", "jours")}</small></p>
+    <div><button type="button" class="primary" data-kr="add">Ajouter</button><button type="button" data-kr="later">Plus tard</button></div>`;
+  box.onclick = async e => {
+    const b = e.target.closest("[data-kr]"); if (!b) return;
+    if (b.dataset.kr === "add") { if (l.length === 1) askKbis(l[0]); else $("dossiers").scrollIntoView({ behavior: "smooth", block: "start" }); return; }
+    for (const d of l) d.kbis.pause = Date.now() + KBIS_PAUSE * DAY;
+    await put("meta", "dossiers", dossiers); renderDossiers();
+  };
+}
+function kbisMail(d) {
+  const t = "Bonjour,\n\nPour finaliser l'ouverture de votre compte LIDIS" + (d.f.raison ? " (" + d.f.raison + ")" : "") + ", il nous manque votre extrait Kbis de moins de 3 mois.\n\n"
+    + "Pouvez-vous me l'envoyer en réponse à ce message ? Une photo lisible ou un PDF suffit.\n\nMerci d'avance,";
+  location.href = "mailto:" + encodeURIComponent(d.f.email || "").replace(/%40/g, "@") + "?subject=" + encodeURIComponent("Votre Kbis pour l'ouverture de votre compte LIDIS") + "&body=" + encodeURIComponent(t);
+}
+function askKbis(d) {
+  const p = d.ph && d.ph.kbis, close = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  $("mt").textContent = "Kbis : " + kbisNom(d);
+  $("mBody").innerHTML = `<p>Dossier envoyé le ${new Date(d.sentAt).toLocaleDateString("fr-FR")} sans Kbis. ${p ? "Le Kbis est dans la tablette, il reste à l'envoyer." : "Ajoutez-le ici : il rejoint le dossier et part à l'ADV."}</p>
+    ${d.kbis.err && d.kbis.st === "erreur" ? `<p class="hint warn">L'envoi n'a pas abouti (${esc(d.kbis.err)}).</p>` : ""}
+    <div class="ph"><div class="phl"><b>Kbis de moins de 3 mois</b><small>${p ? "✓ " + (p.type === "application/pdf" ? esc(p.name) : "photo enregistrée") : "Pas encore fourni"}</small></div>
+      ${p && p.type !== "application/pdf" ? `<img src="${p.data}" alt="">` : ""}
+      <label class="phb${p ? " alt" : ""}"><input type="file" accept="image/*,application/pdf" id="kFile" hidden>${p ? "Reprendre" : "Photo ou fichier"}</label></div>
+    ${p ? `<button type="button" class="primary wide" id="kSend">Envoyer le Kbis à l'ADV</button>` : `<button type="button" class="wide" id="kMail">Demander le Kbis au client par e-mail</button>
+      <button type="button" class="linkbtn" id="kDone">L'ADV l'a déjà reçu : ne plus me le rappeler</button>`}
+    <p class="shmsg" id="kMsg" role="status"></p>`;
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
+  $("ok").textContent = "Fermer"; $("ok").onclick = close;
+  $("kFile").onchange = async e => {
+    const file = e.target.files && e.target.files[0]; if (!file) return;
+    try { const ph = await readPhoto(file); d.ph = { ...d.ph, kbis: ph }; Object.assign(d.kbis, { st: "attente", err: "" }); await put("meta", "dossiers", dossiers); renderDossiers(); askKbis(d); }
+    catch (err) { $("kMsg").textContent = err.message || "Photo impossible."; }
+  };
+  if (p) $("kSend").onclick = async () => {
+    $("kSend").disabled = true; $("kMsg").textContent = "Envoi…";
+    const ok = await sendKbis(d, true);
+    if (!$("kSend")) return; // fenêtre fermée entre-temps
+    if (ok) { $("mBody").innerHTML = `<p><b>✓ Kbis envoyé à l'ADV</b> et rangé dans le dossier du client. Il a été effacé de la tablette.</p>`; return; }
+    $("kSend").disabled = false;
+    $("kMsg").textContent = d.kbis.st === "attente" ? "Pas de réseau : le Kbis partira à la prochaine mise à jour." : "Envoi impossible : " + d.kbis.err + ".";
+  };
+  else {
+    $("kMail").onclick = () => { kbisMail(d); $("kMsg").textContent = "Votre messagerie s'ouvre avec le message prêt" + (d.f.email ? "." : " : ajoutez l'adresse du client."); };
+    $("kDone").onclick = async () => { kbisFini(d); await put("meta", "dossiers", dossiers); renderDossiers(); close(); };
+  }
+}
+// Kbis reçu : plus rien à garder que le résumé
+function kbisFini(d) { d.kbis = { st: "ok", at: Date.now() }; d.ph = {}; delete d.f.email; }
+const kbisEnvois = new Set(); // envois en cours, pour ne jamais envoyer deux fois le même Kbis
+async function sendKbis(d, interactive) {
+  if (kbisEnvois.has(d.id) || !d.ph || !d.ph.kbis) return false;
+  if (!navigator.onLine) { d.kbis.st = "attente"; await put("meta", "dossiers", dossiers); renderDossiers(); return false; }
+  kbisEnvois.add(d.id);
+  try {
+    const tok = interactive ? await getToken() : (token && tokenExp > Date.now() + 60000 ? token : null);
+    if (!tok) { d.kbis.st = "attente"; return false; }
+    const envoye = d.ph.kbis;
+    const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token: tok, action: "kbis", id: d.id, piece: envoye }) });
+    const j = await r.json();
+    if (!j || !j.ok) throw new Error(j && j.error === "auth" ? "session expirée" : (j && j.error) || "réponse invalide");
+    if (!j.kbis) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
+    if (d.ph.kbis !== envoye) { d.kbis.st = "attente"; return false; } // photo reprise pendant l'envoi
+    kbisFini(d); track("client", null, "Kbis ajouté");
+    return true;
+  } catch (e) {
+    Object.assign(d.kbis, { st: "erreur", err: e.message || "erreur" }); reportError("Kbis client", e);
+    return false;
+  } finally { kbisEnvois.delete(d.id); await put("meta", "dossiers", dossiers); renderDossiers(); }
+}
+// Avertissement avant déconnexion : tout ce qui n'est pas parti serait effacé
+function dossiersPerdus() {
+  const n = dossiers.filter(d => d.status !== "envoye").length, k = dossiers.filter(kbisOuvert).length;
+  const l = [n ? plur(n, "dossier client pas encore envoyé", "dossiers clients pas encore envoyés") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean);
+  return l.length ? `<p><strong>Vous avez ${l.join(" et ")} : ils seront effacés aussi. Terminez-les avant de vous déconnecter.</strong></p>` : "";
 }
 
 /* Formulaire en 5 étapes */
@@ -2059,7 +2152,7 @@ function stepHtml(n) {
     ${inp("idFacture", "Adresse de facturation électronique (si connue)", { ph: "Identifiant de réception des factures électroniques" })}`;
   if (n === 1) return `<h3>Adresses et règlement</h3>
     ${tog("livIdem", "Livraison à l'adresse du magasin")}${f.livIdem ? "" : adr("liv", "Adresse de livraison")}
-    ${tog("facIdem", "Facturation à l'adresse du magasin")}${f.facIdem ? "" : adr("fac", "Adresse de facturation")}
+    ${tog("facIdem", "Facturation à l'adresse du magasin")}${f.facIdem ? "" : `<h4>Facturation</h4>${inp("facSociete", "Nom de société (pour la facture)", { req: 1, ph: "S'il diffère du magasin ou de l'enseigne" })}` + adr("fac", "Adresse de facturation")}
     <h4>Horaires d'ouverture</h4><p class="hint">Par exemple « 7h-13h / 15h-19h ». Laissez vide si fermé.</p>
     <div class="hgrid">${CL.jours.map(j => `<label class="fl"><span>${j}</span><input data-h="${j}" value="${esc((f.horaires || {})[j] || "")}" placeholder="Fermé"></label>`).join("")}</div>
     <h4>Conditions de règlement</h4><ul class="rules">${CL.reglement.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
@@ -2078,7 +2171,7 @@ function stepHtml(n) {
     ${inp("recepNom", "Qui réceptionne", { half: 1 })}${inp("recepTel", "Son téléphone", { type: "tel", half: 1 })}`;
   if (n === 3) {
     const same = k => `<button type="button" class="same" data-same="${k}">= e-mail principal</button>`;
-    return `<h3>E-mails</h3><p class="hint">E-mail principal : <b>${esc(f.email || "non renseigné")}</b></p>
+    return `<h3>E-mails et site</h3><p class="hint">E-mail principal : <b>${esc(f.email || "non renseigné")}</b></p>
     <h4>1. Alertes produits et retraits (DGCCRF)</h4>
     <div class="row">${inp("mailQualite", "E-mail qualité", { req: 1, type: "email" })}${same("mailQualite")}</div>
     ${inp("smsCrise", "Portable pour SMS de crise", { req: 1, type: "tel", half: 1 })}${inp("nomCrise", "Nom du responsable", { req: 1, half: 1 })}
@@ -2086,10 +2179,12 @@ function stepHtml(n) {
     <div class="row">${inp("mailExploit", "E-mail d'exploitation", { req: 1, type: "email" })}${same("mailExploit")}</div>
     <div class="row">${inp("mailCompta", "E-mail de comptabilité", { type: "email" })}${same("mailCompta")}</div>
     <h4>3. Catalogues et nouveautés</h4>
-    <div class="row">${inp("mailCata", "E-mail pour les catalogues", { type: "email" })}${same("mailCata")}</div>`;
+    <div class="row">${inp("mailCata", "E-mail pour les catalogues", { type: "email" })}${same("mailCata")}</div>
+    <h4>4. Accès au e-commerce LIDIS *</h4><p class="hint">Le client souhaite-t-il passer ses commandes sur le site ?</p>${chips("ecommerce", ["Oui", "Non"])}`;
   }
   return `<h3>Pièces et signature</h3>
-    ${photo("kbis", "Kbis de moins de 3 mois", true, true)}${photo("autre", "Autre pièce (facultatif)", false, true)}
+    ${photo("kbis", "Kbis de moins de 3 mois", false, true)}
+    ${dCur.ph.kbis ? "" : `<p class="hint">Pas de Kbis sous la main ? Envoyez le dossier sans : l'app vous rappellera de l'ajouter.</p>`}${photo("autre", "Autre pièce (facultatif)", false, true)}
     <p class="hint">✓ Le RIB a déjà été fourni à l'étape 2.</p>
     <h4>Conditions générales de vente</h4><div class="cgv" id="cCgv"><p class="hint">Chargement des CGV…</p></div>
     ${tog("cgvOk", "Le client a lu et accepte les conditions générales de vente *")}
@@ -2105,6 +2200,7 @@ function missing(n) {
     need(telOk(f.telFixe) || telOk(f.telPort), "un téléphone");
   } else if (n === 1) {
     if (!f.livIdem) need(f.livAdresse && f.livCp && f.livVille, "adresse de livraison");
+    if (!f.facIdem) need(f.facSociete, "nom de société à facturer");
     if (!f.facIdem) need(f.facAdresse && f.facCp && f.facVille, "adresse de facturation");
     need(f.reglOk, "conditions de règlement acceptées"); need(f.mode, "mode de règlement"); need(f.titulaire, "titulaire du compte");
     need(ibanOk(f.iban), "IBAN valide"); need(dCur.ph.rib, "photo du RIB");
@@ -2114,8 +2210,9 @@ function missing(n) {
     need(mailOk(f.mailQualite), "e-mail qualité"); need(telOk(f.smsCrise), "portable SMS de crise"); need(f.nomCrise, "nom du responsable crise");
     need(mailOk(f.mailExploit), "e-mail d'exploitation");
     for (const k of ["mailCompta", "mailCata"]) if (f[k] && !mailOk(f[k])) m.push("e-mail " + (k === "mailCompta" ? "de comptabilité" : "catalogues") + " valide");
+    need(f.ecommerce, "accès au e-commerce LIDIS (oui ou non)");
   } else {
-    need(dCur.ph.kbis, "Kbis"); need(f.cgvOk, "acceptation des CGV"); need(f.sigNom, "nom du signataire"); need(f.qualite, "qualité du signataire"); need(dCur.sig, "signature");
+    need(f.cgvOk, "acceptation des CGV"); need(f.sigNom, "nom du signataire"); need(f.qualite, "qualité du signataire"); need(dCur.sig, "signature");
   }
   return m;
 }
@@ -2175,8 +2272,10 @@ $("cNext").onclick = async () => {
   const sent = await sendDossier(d, true);
   $("cNext").disabled = false;
   $("cBody").innerHTML = sent
-    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti à l'ADV.</li><li>La fiche livraison est partie au service logistique.</li><li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>`
+    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti à l'ADV.</li><li>La fiche livraison est partie au service logistique.</li><li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
+      ${kbisOuvert(d) ? `<div class="kbis"><p><b>Il manque le Kbis</b><small>Ajoutez-le dès que vous l'avez, depuis « Mes dossiers clients ». L'app vous le rappellera.</small></p><div><button type="button" class="primary" id="cKbisMail">Le demander au client par e-mail</button></div></div>` : ""}`
     : `<div class="done"><h3>Dossier enregistré, en attente d'envoi</h3><p>${esc(d.err ? "L'envoi n'a pas abouti (" + d.err + ")." : "Pas de réseau pour l'instant.")}</p><p class="hint">Il partira tout seul à la prochaine mise à jour avec du réseau. Vous le retrouvez dans « Mes dossiers clients ».</p></div>`;
+  if ($("cKbisMail")) $("cKbisMail").onclick = () => kbisMail(d);
   $("cErr").textContent = ""; $("cPrev").classList.add("hidden"); $("cNext").textContent = "Terminer"; $("cNext").onclick = () => { $("cNext").onclick = nextHandler; history.back(); };
 };
 const nextHandler = $("cNext").onclick;
@@ -2258,9 +2357,11 @@ async function sendDossier(d, interactive) {
     const j = await r.json();
     if (!j || !j.ok) throw new Error(j && j.error === "auth" ? "session expirée" : (j && j.error) || "réponse invalide");
     if (!j.folder) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
-    // Envoyé : on ne garde que le résumé, jamais les pièces, photos ni signature
+    // Envoyé : on ne garde que le résumé, jamais les pièces, photos ni signature (et l'e-mail du client tant que son Kbis manque, pour le lui demander)
+    const sansKbis = !payload.ph.kbis;
     Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", folder: j.folder || "" });
-    d.f = { raison: d.f.raison, ville: d.f.ville, siret: d.f.siret };
+    d.f = { raison: d.f.raison, ville: d.f.ville, siret: d.f.siret, ...(sansKbis ? { email: d.f.email } : {}) };
+    if (sansKbis) d.kbis = { st: "du", at: Date.now() };
     track("client", null, "envoyé");
     return true;
   } catch (e) {
@@ -2268,7 +2369,10 @@ async function sendDossier(d, interactive) {
     return false;
   } finally { d._sending = false; await dSave(); renderDossiers(); }
 }
-async function sendPending() { for (const d of dossiers) if (d.status === "attente" || d.status === "erreur") await sendDossier(d, false); }
+async function sendPending() {
+  for (const d of dossiers) if (d.status === "attente" || d.status === "erreur") await sendDossier(d, false);
+  for (const d of dossiers) if (kbisOuvert(d) && d.kbis.st !== "du") await sendKbis(d, false);
+}
 async function loadCgv(all) {
   const f = all.filter(x => x.admin && /^cgv/i.test(x.name) && (x.mimeType === "application/pdf" || /\.pdf$/i.test(x.name))).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
   if (!f) return;
@@ -2294,7 +2398,8 @@ addEventListener("online", () => sendPending());
   try { await openDb(); } catch (e) { showHello(); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
   index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
   stock = (await get("meta", "stock")) || null; showStockBtn();
-  dossiers = (await get("meta", "dossiers")) || []; renderDossiers();
+  dossiers = (await get("meta", "dossiers")) || []; for (const d of dossiers) delete d._sending; // app fermée en plein envoi : le dossier doit pouvoir repartir
+  renderDossiers();
   tarif = (await get("meta", "tarif")) || null;
   have = new Set(await keys("files")); await loadThumbs();
   $("state").textContent = stateText();
