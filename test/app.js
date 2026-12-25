@@ -1146,11 +1146,21 @@ async function pageStock() {
   showStockModal(codes, n, false);
   track("stock", vFile, "p. " + n);
 }
+/* Article en rupture (ou non référencé) dans l'entrepôt choisi : noms des autres entrepôts où il en reste.
+   Ni quantité ni DDM : une quantité qui ne serait pas celle du lot à la DDM la plus courte trahirait des DDM plus longues. */
+let whIndex = null;
+function autresDepots(code, wh) {
+  if (!wh || !stock) return "";
+  if (!whIndex || whIndex.src !== stock) { whIndex = { src: stock, w: {} }; for (const k in stock.w) whIndex.w[k] = new Map(stock.w[k].map(a => [a[0].replace(/^0+/, ""), a])); }
+  const c = String(code).replace(/^0+/, "");
+  const noms = WH.filter(([k]) => { const a = k !== wh && whIndex.w[k] && whIndex.w[k].get(c); return a && stockOf(a).total > 0; }).map(w => w[1]);
+  return noms.length ? `<span class="autdep">En stock à ${esc(noms.join(" et "))}</span>` : "";
+}
 // Ligne produit : seulement le lot à la DDM la plus courte, jamais le stock total (demande de Jean-Marie) + T6
 function stockRow(a, extra = "") {
   const t0 = today0();
   const { total, first } = stockOf(a); // sans DDM : on affiche le stock total (pas de lot daté à isoler)
-  if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${extra}${a.ailleurs ? "" : ruptBox(a, ls.get("wh"))}</div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
+  if (!(total > 0)) return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${autresDepots(a[0], ls.get("wh"))}${extra}${a.ailleurs ? "" : ruptBox(a, ls.get("wh"))}</div><div class="sv"><span class="rupt">Rupture</span></div></div>`;
   const d = first ? Math.round((first[0] - t0) / DAY) : null;
   const p = tarif && tarif[a[0].replace(/^0+/, "")], t6 = p ? `<span class="t6">T6 : ${fmtEur(p)}</span>` : "";
   const right = first
@@ -1270,7 +1280,7 @@ function showStockModal(codes, n, one, tap) {
     const byCode = new Map(list.map(a => [a[0].replace(/^0+/, ""), a]));
     const rows = !wh ? '<p class="foot" style="margin:8px 0">Choisissez votre entrepôt.</p>' : codes.map(c => {
       const a = byCode.get(c);
-      if (!a) return `<div class="sr"><div class="sl"><b>Code ${esc(c)}</b><small>Pas référencé dans cet entrepôt</small></div></div>`;
+      if (!a) return `<div class="sr"><div class="sl"><b>Code ${esc(c)}</b><small>Pas référencé dans cet entrepôt</small>${autresDepots(c, wh)}</div></div>`;
       return stockRow(a);
     }).join("");
     $("mBody").innerHTML = `<div class="seg" id="pWh" role="group" aria-label="Entrepôt">${WH.map(([k, nm]) => `<button data-wh="${k}" aria-pressed="${k === wh}">${nm}</button>`).join("")}</div>
@@ -1475,7 +1485,7 @@ function renderStock() {
     const right = total > 0
       ? `<b class="sq">${fmtQ(total)}</b><small>unités</small>${first ? `<span class="ddm${days <= 30 ? " soon" : ""}">DDM ${fmtD(first[0])}</span>` : `<span class="ddm none">DDM non renseignée</span>`}`
       : `<span class="rupt">Rupture</span>`;
-    return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${total > 0 ? "" : ruptBox(a, wh)}</div><div class="sv">${right}</div></div>`;
+    return `<div class="sr"><div class="sl"><b>${esc(a[1])}</b><small>Code ${esc(a[0])}${a[2] ? " · par " + esc(a[2]) : ""}</small>${total > 0 ? "" : autresDepots(a[0], wh) + ruptBox(a, wh)}</div><div class="sv">${right}</div></div>`;
   }).join("") + (hits.length > MAX ? `<p class="foot">${hits.length} articles trouvés, ${MAX} affichés : précisez la recherche.</p>` : "");
 }
 /* Prix fond de rayon T6 HT, par code article (colonnes « Code Article » et « T6 HT » de l'export des tarifs) */
@@ -1712,7 +1722,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.12";
+const APPV = "v2.14";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
