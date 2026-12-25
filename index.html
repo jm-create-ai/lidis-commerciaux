@@ -35,6 +35,10 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 @media (max-width:600px){.obadge .bl{display:none}.obadge{padding:0 11px;font-size:15px}}
 .state{margin-left:auto;font-size:14px;opacity:.85;text-align:right;line-height:1.25}
 .bar button{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
+.bar #syncBtn{display:flex;align-items:center;gap:7px;flex:none;border:0;padding:0 4px;font-size:14px;font-weight:500;white-space:nowrap}
+#syncBtn svg{width:17px;height:17px;flex:none}#syncBtn:disabled{opacity:.5}
+.obadge{flex:none}
+@media(max-width:380px){#syncBtn svg{display:none}}
 .prog{height:4px;background:rgba(255,255,255,.15)}
 .prog i{display:block;height:100%;width:0;background:var(--gold);transition:width .3s}
 .prompt{background:var(--gold);color:var(--navy)}
@@ -219,16 +223,51 @@ body.onboard .bar{display:none}
 .vnav{display:none;position:absolute;top:50%;margin-top:-28px;z-index:3;width:30px;min-width:0;height:56px;padding:0;border:0;border-radius:8px;background:rgba(15,23,51,.35);color:#fff;font-size:30px;line-height:1}
 .viewer.flipm .vnav{display:block}.viewer .vnav.off{display:none}
 #vPrev{left:2px}#vNext{right:2px}
+
+/* Page d'accueil : menus */
+#home,#catv{display:none}
+body[data-view=home] #home,body[data-view=cat] #catv{display:block}
+body[data-view=home] .foot.out{margin-top:30px}
+.hsearch{display:block;width:100%;min-height:54px;margin:18px 0 14px;text-align:left;font-weight:500;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menus{display:grid;grid-template-columns:1.3fr 1fr 1fr;grid-auto-rows:minmax(158px,auto);gap:14px}
+.menu{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:18px 20px;text-align:left;border-radius:14px;font-weight:500}
+.menu svg{width:34px;height:34px;color:var(--navy);margin-bottom:auto}
+.menu b{font-size:19px;line-height:1.2;font-weight:800;color:var(--navy);margin-top:12px}
+.menu small{font-size:14px;line-height:1.35;color:var(--mute)}
+.menu.gold small{color:var(--navy)}
+.menu.main{grid-row:span 2;position:relative;overflow:hidden;background:var(--navy);border-color:var(--navy);color:#fff;padding:22px 24px}
+.menu.main b{color:#fff;font-size:clamp(26px,3vw,34px);margin-top:auto}
+.menu.main small{color:#d5daf0;font-size:15px}
+.fan{position:relative;align-self:center;width:250px;height:190px;margin-bottom:16px}
+.fan img{position:absolute;top:14px;width:112px;height:158px;object-fit:cover;object-position:top;border-radius:7px;background:#fff;box-shadow:0 8px 20px rgba(0,0,0,.35)}
+.fan img:nth-child(1){left:4px;transform:rotate(-9deg)}.fan img:nth-child(2){right:4px;transform:rotate(8deg)}.fan img:nth-child(3){left:69px;top:4px}
+.menu{position:relative}
+.pas{position:absolute;top:16px;right:16px;min-width:30px;height:30px;padding:0 8px;border-radius:15px;background:var(--claret);color:#fff;font:800 15px/30px Montserrat,sans-serif;text-align:center}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.rech{font-size:18px;font-weight:800;color:var(--navy);margin:22px 0 10px}
+.recs{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.rec{display:flex;align-items:center;gap:12px;padding:0;overflow:hidden;text-align:left;font-weight:500}
+.rcov{flex:none;width:96px;aspect-ratio:3/4;background:var(--navy);color:#fff;display:grid;place-items:center;overflow:hidden}
+.rcov img{width:100%;height:100%;object-fit:cover;object-position:top;display:block}.rcov svg{width:40%}
+.rtx{display:grid;gap:3px;padding-right:10px}.rtx b{font-size:15px;line-height:1.25;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.rtx small{font-size:13px;line-height:1.3;color:var(--mute)}
+@media(max-width:1000px){.rec{flex-direction:column;align-items:stretch;gap:0;justify-content:flex-start}.rcov{width:100%}.rtx{padding:8px 10px 10px}}
+@media(max-width:600px){.recs{grid-template-columns:repeat(3,1fr);gap:10px}.rec:nth-child(4){display:none}.rtx{padding:7px 8px 9px}.rtx b{font-size:13px}.rtx small{font-size:12px}}
+.cathead{display:flex;align-items:center;gap:14px;padding-top:16px}.cathead h1{margin:0;font-size:24px;line-height:1.1;font-weight:800;color:var(--navy)}
+.cathead+.tools{padding-top:12px}.searching #catHead{display:none}
+@media(max-width:760px){.menus{grid-template-columns:1fr 1fr;grid-auto-rows:minmax(132px,auto);gap:10px}.menu{padding:14px}.menu b{font-size:17px}.menu small{font-size:13px}.menu.main{grid-column:1/-1;grid-row:auto;flex-direction:row;flex-wrap:wrap;padding:16px 18px;min-height:150px;align-content:flex-end}.menu.main b,.menu.main small{flex:0 0 100%;max-width:50%}.fan{position:absolute;right:4px;top:50%;margin:0;transform:translateY(-50%) scale(.72);transform-origin:right center}}
+@media(max-width:400px){.fan{transform:translateY(-50%) scale(.5)}}
+/* Quatre menus : le dernier occupe la largeur restante */
+.menu:nth-child(4):last-child{grid-column:span 2}
 </style>
 </head>
-<body>
+<body data-view="home">
 
 <header class="bar">
   <div class="wrap">
     <div class="logo"><img src="logo-white.svg" alt="LIDIS"><small>Espace commercial</small></div>
     <div class="state" id="state"></div>
     <button id="offBadge" class="obadge hidden" type="button"></button>
-    <button id="syncBtn" class="hidden">Mettre à jour</button>
+    <button id="syncBtn" class="hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-3.5L3 10M3 4v6h6M4 13a8 8 0 0 0 14.5 3.5L21 14M21 20v-6h-6"/></svg>Mettre à jour</button>
   </div>
   <div class="prog hidden" id="prog"><i id="progBar"></i></div>
 </header>
@@ -265,6 +304,13 @@ body.onboard .bar{display:none}
 </div></section>
 
 <main class="wrap hidden" id="main">
+  <div id="home">
+    <button id="hSearch" class="hsearch" type="button">Rechercher un catalogue, un produit, un fournisseur…</button>
+    <nav class="menus" id="menus" aria-label="Menus"></nav>
+    <section id="hRecents" aria-label="Derniers documents ouverts"></section>
+  </div>
+  <div id="catv">
+  <div class="cathead" id="catHead"><button id="homeBtn" type="button">‹ Accueil</button><h1>Catalogues</h1></div>
   <div class="tools">
     <div class="qwrap"><input id="q" type="search" placeholder="Rechercher un catalogue, un produit (nom ou code), un fournisseur…" aria-label="Rechercher"><button id="qClear" class="qx hidden" type="button" aria-label="Effacer la recherche">✕</button></div>
     <button id="stockBtn" class="hidden">Stock &amp; DDM</button>
@@ -274,6 +320,7 @@ body.onboard .bar{display:none}
   <div class="chips" id="chips"></div>
   <div id="shelves"></div>
   <p class="foot" id="foot"></p>
+  </div>
   <p class="foot out"><span id="who"></span> <button id="logoutBtn" class="linkbtn">Se déconnecter</button> · <button id="bugBtn" class="linkbtn">⚠️ Signaler un dysfonctionnement</button></p>
 </main>
 

@@ -257,6 +257,8 @@ body[data-view=home] .foot.out{margin-top:30px}
 .cathead+.tools{padding-top:12px}.searching #catHead{display:none}
 @media(max-width:760px){.menus{grid-template-columns:1fr 1fr;grid-auto-rows:minmax(132px,auto);gap:10px}.menu{padding:14px}.menu b{font-size:17px}.menu small{font-size:13px}.menu.main{grid-column:1/-1;grid-row:auto;flex-direction:row;flex-wrap:wrap;padding:16px 18px;min-height:150px;align-content:flex-end}.menu.main b,.menu.main small{flex:0 0 100%;max-width:50%}.fan{position:absolute;right:4px;top:50%;margin:0;transform:translateY(-50%) scale(.72);transform-origin:right center}}
 @media(max-width:400px){.fan{transform:translateY(-50%) scale(.5)}}
+/* Quatre menus : le dernier occupe la largeur restante */
+.menu:nth-child(4):last-child{grid-column:span 2}
 
 /* Création client (version de test) */
 .gold{background:var(--gold);color:var(--navy);border-color:var(--gold)}
