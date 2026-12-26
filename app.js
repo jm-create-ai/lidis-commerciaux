@@ -946,6 +946,12 @@ function webLink(f) {
   const r = [...liveRows("calameo"), ...liveRows("lien"), ...((window.LIDIS_CONFIG || {}).liensEnLigne || [])].find(r => { const t = nrm(r.titre || "").trim(); return t && /^https?:\/\//i.test(r.lien || "") && (n === t || n.startsWith(t)); });
   return r ? safeLink(unwrapLink(r.lien.trim())) : "";
 }
+// Adresse montrée au client : l'adresse courte LIDIS (config.js, champ « court ») si elle mène à ce catalogue, sinon le lien complet
+const livreId = u => (/calameo\.com\/(?:read|books)\/(\w+)/i.exec(u || "") || ["", u])[1];
+function clientLink(f) {
+  const u = webLink(f), r = u && (C.liensEnLigne || []).find(r => r.court && livreId(r.lien) === livreId(u));
+  return r ? "https://espacecommercial.lidis.fr/" + r.court : u;
+}
 // Lien collé depuis un e-mail filtré par Mailinblack (…/securelink/?url=…&key=…) : on retrouve le vrai lien
 function unwrapLink(u) {
   try {
@@ -964,7 +970,7 @@ function linksMail(sel) {
   const subject = fs.length === 1 ? `LIDIS : ${title(fs[0].name)}` : "LIDIS : nos catalogues en ligne";
   // bloc = la partie qui change avec les cases cochées ; sans case cochée, une consigne à la place des liens (l'envoi reste bloqué)
   const bloc = !fs.length ? "[Cochez un catalogue ci-dessus : son lien se mettra ici]" : `${fs.length > 1 ? "Voici les catalogues LIDIS dont nous avons parlé, à consulter en ligne :" : "Voici le catalogue LIDIS dont nous avons parlé, à consulter en ligne :"}\n\n`
-    + fs.map(f => `• ${title(f.name)} :\n${webLink(f)}`).join("\n\n");
+    + fs.map(f => `${title(f.name)}\n${clientLink(f)}`).join("\n\n");
   const body = `Bonjour,\n\n${bloc}\n\nJe reste à votre disposition pour toute question ou pour passer commande.\n\nBien cordialement,\n${sig}`.trimEnd() + "\n";
   return { subject, body, bloc, fs };
 }
@@ -1015,7 +1021,7 @@ function linksMenu(pre) {
 $("linksBtn").onclick = () => linksMenu();
 
 function shareMenu() {
-  const desk = isDesktop(), sz = vFile.size || (vBlob && vBlob.size) || 0, big = sz > 20 * 1048576, url = webLink(vFile);
+  const desk = isDesktop(), sz = vFile.size || (vBlob && vBlob.size) || 0, big = sz > 20 * 1048576, url = clientLink(vFile);
   $("mt").textContent = "Partager";
   $("mBody").innerHTML = `<p><b>${esc(title(vFile.name))}</b></p>
     ${url ? `<h3 class="shh">Lien du catalogue en ligne <small>(Calaméo, léger)</small></h3>
@@ -1598,7 +1604,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.19";
+const APPV = "v2.20";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
