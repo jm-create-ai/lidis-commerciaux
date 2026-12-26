@@ -72,7 +72,11 @@ function classify(file, folders) {
   if (/fiche/i.test(top)) return { cat: "fiches", label: "Fiches techniques", order: 4, group: group || "Divers" };
   return { cat: "f-" + chain[0].id, label: top, order: 5, group };
 }
-const title = n => n.replace(/\.(pdf|jpe?g|png)$/i, "").trim();
+// nom = nom du fichier sur le Drive sans extension (réglages, statistiques) ; title = nom montré aux commerciaux et aux clients :
+// les fichiers restent nommés « Destock S51 » sur le Drive, l'app écrit « Mise en avant S51 »
+const enAvant = n => n.normalize("NFC").replace(/d[ée]stock(age)?s?/gi, "Mise en avant");
+const nom = n => n.replace(/\.(pdf|jpe?g|png)$/i, "").trim();
+const title = n => enAvant(nom(n));
 const stamp = f => Math.max(Date.parse(f.created) || 0, Date.parse(f.modified) || 0);
 const isNew = f => Date.now() - stamp(f) < C.newDays * DAY;
 const mb = b => b >= 1073741824 ? (b / 1073741824).toFixed(1).replace(".", ",") + " Go" : (b / 1048576).toFixed(b > 1048576 * 10 ? 0 : 1).replace(".", ",") + " Mo";
@@ -242,7 +246,7 @@ async function sync() {
         } catch (e) {
           fails++; if (/Session expirée/.test(e.message)) throw e;
           if (e && (e.name === "QuotaExceededError" || /quota/i.test(e.message || ""))) { quota = true; i = todo.length; }
-          else reportError("Téléchargement", (e.message || e) + " · " + title(f.name));
+          else reportError("Téléchargement", (e.message || e) + " · " + nom(f.name));
         }
         n++; tick();
       }
@@ -421,8 +425,8 @@ const liveRows = type => rows.filter(r => (r.type || "").toLowerCase() === type 
 // Ordre choisi par l'admin : lignes « ordre » du Sheet, dans l'ordre des lignes.
 // Colonne titre = nom du document (ou son début), sans .pdf.
 function pinRank(f) {
-  const n = title(f.name).toLowerCase(), pins = liveRows("ordre").map(r => (r.titre || "").trim().toLowerCase()).filter(Boolean);
-  const i = pins.findIndex(p => n === p || n.startsWith(p)); return i < 0 ? Infinity : i;
+  const n = nom(f.name).toLowerCase(), vu = title(f.name).toLowerCase(), pins = liveRows("ordre").map(r => (r.titre || "").trim().toLowerCase()).filter(Boolean);
+  const i = pins.findIndex(p => n.startsWith(p) || vu.startsWith(p)); return i < 0 ? Infinity : i;
 }
 const byPin = (a, b) => { const x = pinRank(a), y = pinRank(b); return x === y ? stamp(b) - stamp(a) : x - y; };
 const safeLink = u => /^https:\/\//.test(u || "") ? u : "";
@@ -483,7 +487,7 @@ function render() {
   computeOld(); renderChips(); renderBanner();
   const q = $("q").value.trim(), nq = cle(q);
   const all = index.filter(f => shown(f));
-  const list = all.filter(f => (q || cat === "all" || f.cat === cat) && (!nq || cle(f.name + " " + f.group + " " + lab(f)).includes(nq)));
+  const list = all.filter(f => (q || cat === "all" || f.cat === cat) && (!nq || cle(f.name + " " + title(f.name) + " " + f.group + " " + lab(f)).includes(nq)));
   let top = q ? `<button class="qback" data-qback>‹ Retour aux catalogues</button>` : "";
   $("qClear").classList.toggle("hidden", !q);
   document.body.classList.toggle("searching", !!q); // pendant une recherche : rubriques, Nouveautés, Stock, liens et bannière masqués
@@ -938,12 +942,12 @@ async function renderShare(type) {
   return { n, name, blob, fname: `${name.replace(/[^\w\u00C0-\u017F -]+/g, "")} - page ${n}.${type === "image/png" ? "png" : "jpg"}` };
 }
 function download(blob, fname) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
-const docFile = () => new File([vBlob], vFile.name.replace(/[^\w\u00C0-\u017F .-]+/g, "") || "catalogue.pdf", { type: vFile.mime });
+const docFile = () => new File([vBlob], enAvant(vFile.name).replace(/[^\w\u00C0-\u017F .-]+/g, "") || "catalogue.pdf", { type: vFile.mime });
 /* Lien en ligne (Calaméo…) d'un document : description du PDF sur le Drive, sinon config.js ou lignes « calameo » du Sheet, titre = nom du document (ou son début), lien = adresse */
 function webLink(f) {
   if (f.link) return safeLink(unwrapLink(f.link.trim())); // lien collé dans la description du PDF sur le Drive (https seulement)
-  const n = nrm(title(f.name)).trim();
-  const r = [...liveRows("calameo"), ...liveRows("lien"), ...((window.LIDIS_CONFIG || {}).liensEnLigne || [])].find(r => { const t = nrm(r.titre || "").trim(); return t && /^https?:\/\//i.test(r.lien || "") && (n === t || n.startsWith(t)); });
+  const n = nrm(nom(f.name)).trim(), vu = nrm(title(f.name)).trim();
+  const r = [...liveRows("calameo"), ...liveRows("lien"), ...((window.LIDIS_CONFIG || {}).liensEnLigne || [])].find(r => { const t = nrm(r.titre || "").trim(); return t && /^https?:\/\//i.test(r.lien || "") && (n.startsWith(t) || vu.startsWith(t)); });
   return r ? safeLink(unwrapLink(r.lien.trim())) : "";
 }
 // Adresse montrée au client : l'adresse courte LIDIS (config.js, champ « court ») si elle mène à ce catalogue, sinon le lien complet
@@ -1343,7 +1347,7 @@ function track(type, f, extra) {
   if ((C.invites || []).map(x => x.toLowerCase()).includes(String(ls.get("email") || "").toLowerCase())) return; // invité : hors statistiques
   if (!C.trackUrl || TEST) return; // la version de test ne compte pas dans le suivi
   let q = []; try { q = JSON.parse(ls.get("evq") || "[]"); } catch (e) {}
-  q.push({ t: Date.now(), type, doc: f ? title(f.name) + (extra ? " · " + extra : "") : (extra || ""), cat: f ? lab(f) : "" });
+  q.push({ t: Date.now(), type, doc: f ? nom(f.name) + (extra ? " · " + extra : "") : (extra || ""), cat: f ? lab(f) : "" });
   ls.set("evq", JSON.stringify(q.slice(-1500)));
 }
 let flushing = false;
@@ -1604,7 +1608,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.21";
+const APPV = "v2.22";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
