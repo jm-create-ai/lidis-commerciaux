@@ -962,14 +962,15 @@ const linkDocs = () => index.filter(f => shown(f) && f.mime === "application/pdf
 function linksMail(sel) {
   const fs = linkDocs().filter(f => sel.has(f.id)), sig = ls.get("sig") || "";
   const subject = fs.length === 1 ? `LIDIS : ${title(fs[0].name)}` : "LIDIS : nos catalogues en ligne";
-  const body = `Bonjour,\n\n${fs.length > 1 ? "Voici les catalogues LIDIS dont nous avons parlé, à consulter en ligne :" : "Voici le catalogue LIDIS dont nous avons parlé, à consulter en ligne :"}\n\n`
-    + fs.map(f => `• ${title(f.name)} :\n${webLink(f)}`).join("\n\n")
-    + `\n\nJe reste à votre disposition pour toute question ou pour passer commande.\n\nBien cordialement,\n${sig}`.trimEnd() + "\n";
-  return { subject, body, fs };
+  // bloc = la partie qui change avec les cases cochées ; sans case cochée, une consigne à la place des liens (l'envoi reste bloqué)
+  const bloc = !fs.length ? "[Cochez un catalogue ci-dessus : son lien se mettra ici]" : `${fs.length > 1 ? "Voici les catalogues LIDIS dont nous avons parlé, à consulter en ligne :" : "Voici le catalogue LIDIS dont nous avons parlé, à consulter en ligne :"}\n\n`
+    + fs.map(f => `• ${title(f.name)} :\n${webLink(f)}`).join("\n\n");
+  const body = `Bonjour,\n\n${bloc}\n\nJe reste à votre disposition pour toute question ou pour passer commande.\n\nBien cordialement,\n${sig}`.trimEnd() + "\n";
+  return { subject, body, bloc, fs };
 }
 function linksMenu(pre) {
   const docs = linkDocs(), sel = new Set(pre && docs.some(f => f.id === pre) ? [pre] : []), desk = isDesktop();
-  let edited = false;
+  let subEdited = false, bodyEdited = false, bloc = "";
   $("mt").textContent = "Envoyer des liens";
   $("mBody").innerHTML = docs.length ? `<p class="foot" style="margin:0 0 8px">Cochez les catalogues à envoyer : le client reçoit des liens légers à consulter en ligne, sans pièce jointe.</p>
     <div class="lkl">${docs.map(f => `<label class="lk"><input type="checkbox" value="${esc(f.id)}"${sel.has(f.id) ? " checked" : ""}><span>${esc(title(f.name))}<small>${esc(lab(f))}</small></span></label>`).join("")}</div>
@@ -985,11 +986,22 @@ function linksMenu(pre) {
   $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
   if (!docs.length) return;
   const msg = t => { $("lkMsg").textContent = t; };
-  const fill = () => { if (edited) return; const m = linksMail(sel); $("lkSub").value = m.subject; $("lkBody").value = sel.size ? m.body : ""; };
+  // Message déjà retouché : on garde le texte du commercial et on ne met à jour que les liens (ajoutés à la fin s'il les a effacés)
+  const fill = () => {
+    const m = linksMail(sel), b = $("lkBody");
+    if (!subEdited) $("lkSub").value = m.subject;
+    if (!bodyEdited) b.value = m.body;
+    else if (m.bloc !== bloc) {
+      if (b.value.includes(bloc)) b.value = b.value.replace(bloc, () => m.bloc);
+      else if (m.fs.length) b.value = b.value.trimEnd() + "\n\n" + m.bloc + "\n";
+    }
+    bloc = m.bloc;
+  };
   fill();
   $("mBody").querySelectorAll(".lk input").forEach(c => c.onchange = () => { c.checked ? sel.add(c.value) : sel.delete(c.value); fill(); });
   $("lkSig").oninput = () => { ls.set("sig", $("lkSig").value.trim()); fill(); };
-  $("lkBody").oninput = $("lkSub").oninput = () => { edited = true; };
+  $("lkBody").oninput = () => { bodyEdited = true; };
+  $("lkSub").oninput = () => { subEdited = true; };
   const ready = () => { if (!sel.size) { msg("Cochez au moins un catalogue."); return false; } return true; };
   const done = how => linksMail(sel).fs.forEach(f => track("partage", f, "lien en ligne (" + how + ")"));
   $("lkMail").onclick = () => { if (!ready()) return;
@@ -1586,7 +1598,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.18";
+const APPV = "v2.19";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
