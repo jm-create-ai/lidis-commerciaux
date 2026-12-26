@@ -1560,7 +1560,7 @@ function openStock() {
 function closeStock() { $("stockv").classList.add("hidden"); document.body.style.overflow = ""; }
 $("stockBtn").onclick = openStock;
 $("sClose").onclick = () => history.back();
-$("sWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); renderStock(); $("sq").focus({ preventScroll: true }); };
+$("sWh").onclick = e => { const b = e.target.closest("[data-wh]"); if (!b) return; ls.set("wh", b.dataset.wh); renderStock(); if (pushOpen && !$("sq").value) $("sq").blur(); }; // jamais de focus ici : le clavier s'ouvrirait tout seul
 $("sRes").onclick = e => { const p = e.target.closest("[data-push]"); if (p) { pushOpen = p.dataset.push === "1"; renderStock(); return; } const b = e.target.closest("[data-hz]"); if (!b) return; ls.set("hz", b.dataset.hz); renderStock(); };
 let sT; $("sq").oninput = () => { clearTimeout(sT); sT = setTimeout(renderStock, 150); };
 addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden")) closeStock(); });
@@ -1608,7 +1608,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.22";
+const APPV = "v2.23";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
