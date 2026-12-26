@@ -449,7 +449,7 @@ function tile(f) {
 }
 function hero(f) {
   const th = thumbs.get(f.id);
-  return `<div class="hero" data-open="${esc(f.id)}" role="button" tabindex="0"><div class="hcov">${th ? `<img src="${th}" alt="">` : ICON}</div><div class="htx"><span class="badge" style="position:static">${isNew(f) ? "Nouveau" : "À la une"}</span><h4>${esc(title(f.name))}</h4><small>Ajouté le ${esc(fmtDay(stamp(f)))}${have.has(f.id) ? "" : " · pas encore téléchargé"}</small><span class="go">Ouvrir le document</span></div></div>`;
+  return `<div class="hero" data-open="${esc(f.id)}" role="button" tabindex="0"><div class="hcov">${th ? `<img src="${th}" alt="">` : ICON}</div><div class="htx"><span class="badge" style="position:static">${isNew(f) ? "Nouveau" : "À la une"}</span><h4>${esc(title(f.name))}</h4><small>Ajouté le ${esc(fmtDay(stamp(f)))}${have.has(f.id) ? "" : " · pas encore téléchargé"}</small><span class="go">Ouvrir</span></div></div>`;
 }
 function li(f) {
   return `<div class="li" data-open="${esc(f.id)}" role="button" tabindex="0"><span>${esc(title(f.name))}${isNew(f) ? ' <span class="badge" style="position:static">Nouveau</span>' : ""}</span><small>${have.has(f.id) ? mb(f.size) : "à télécharger"}</small></div>`;
@@ -461,7 +461,7 @@ function resumeHtml() {
   return lf ? `<div class="resume" data-open="${esc(lf.id)}" data-page="${last.page || 1}" role="button" tabindex="0"><span class="k">Reprendre</span><b>${esc(title(lf.name))}</b><small>${last.page > 1 ? "page " + last.page : esc(lab(lf))}</small><span class="go">›</span></div>` : "";
 }
 // Derniers documents ouverts (accueil), le plus récent d'abord, chacun à la page où on l'a laissé
-const RECENTS = 4;
+const RECENTS = 8;
 function noteLast(id, page) {
   const e = { id, page }; ls.set("last", JSON.stringify(e));
   ls.set("recents", JSON.stringify([e, ...lsList("recents").filter(r => r.id !== id)].slice(0, 12)));
@@ -471,7 +471,7 @@ function recentsHtml() {
   if (!l.length) { try { l = [JSON.parse(ls.get("last") || "null")].filter(Boolean); } catch (e) {} } // première ouverture de cette version
   const docs = l.map(r => ({ page: r.page || 1, f: index.find(f => f.id === r.id && have.has(f.id)) })).filter(r => r.f && shown(r.f)).slice(0, RECENTS);
   return docs.length ? `<h2 class="rech">Derniers documents ouverts</h2><div class="recs">${docs.map(({ f, page }) => { const th = thumbs.get(f.id);
-    return `<button type="button" class="rec" data-open="${esc(f.id)}" data-page="${page}"><span class="rcov">${th ? `<img src="${th}" alt="">` : ICON}</span><span class="rtx"><b>${esc(title(f.name))}</b><small>${page > 1 ? "Reprendre page " + page : esc(lab(f))}</small></span></button>`; }).join("")}</div>` : "";
+    return `<button type="button" class="rec" data-open="${esc(f.id)}" data-page="${page}"><span class="rcov">${th ? `<img src="${th}" alt="">` : ICON}</span><span class="rtx"><b>${esc(title(f.name))}</b><small>${page > 1 ? "Reprendre page\u00a0" + page : esc(lab(f))}</small></span></button>`; }).join("")}</div>` : "";
 }
 // Nouveautés de la semaine (documents et retours en stock) ; « vues » une fois le document ouvert ou la liste Nouveautés consultée
 const docKey = f => "d|" + f.id + "|" + (f.md5 || "");
@@ -539,15 +539,16 @@ const MENUS = [
     pastille: () => newsUnseen(),
     sous: () => { const n = newsDocs().length, r = retoursFor(false).length; return [n ? plur(n, "document", "documents") : "", r ? plur(r, "retour en stock", "retours en stock") : ""].filter(Boolean).join(", ") || "Rien de nouveau cette semaine"; }, ouvre: () => showNews() }
 ];
-// Les couvertures du moment (book, mise en avant, catalogue) sur le menu Catalogues
-function fanHtml() {
-  const c = (k, secours) => { const f = index.filter(x => shown(x) && x.cat === k && thumbs.has(x.id)).sort(byPin)[0]; return `<img src="${f ? thumbs.get(f.id) : secours}" alt="">`; };
-  return `<span class="fan" aria-hidden="true">${c("books", "hello-book.jpg")}${c("destockage", "hello-avant.jpg")}${c("catalogues", "hello-catalogue.jpg")}</span>`;
+// Les couvertures du moment sur le menu Catalogues : la mise en avant, les catalogues, puis les books et les offres
+function etalHtml() {
+  const l = [["destockage", 1], ["catalogues", 2], ["books", 2], ["offres", 1]].flatMap(([k, n]) => index.filter(f => shown(f) && f.cat === k && thumbs.has(f.id)).sort(byPin).slice(0, n)).slice(0, 4).map(f => thumbs.get(f.id));
+  return `<span class="etal" aria-hidden="true">${(l.length ? l : ["hello-avant.jpg", "hello-catalogue.jpg", "hello-book.jpg"]).map(u => `<img src="${u}" alt="">`).join("")}</span>`;
 }
 let homeHtml = "", recHtml = "";
 function renderHome() {
   const pas = m => { const n = m.pastille ? m.pastille() : 0; return n ? `<i class="pas"><span aria-hidden="true">${n > 99 ? "99+" : n}</span><span class="vh">${plur(n, ...(m.pasLib || ["non vue", "non vues"]))}</span></i>` : ""; };
-  const h = MENUS.filter(m => !m.voir || m.voir()).map(m => `<button type="button" class="menu ${m.cls || ""}" data-menu="${m.id}">${m.icone || fanHtml()}${pas(m)}<b>${esc(m.titre)}</b><small>${esc(m.sous())}</small></button>`).join("");
+  const btn = m => { const main = m.cls === "main"; return `<button type="button" class="menu ${main ? "main" : ""}" data-menu="${m.id}">${main ? "" : m.icone}<span><b>${esc(m.titre)}</b><small>${esc(m.sous())}</small></span>${main ? etalHtml() : pas(m)}</button>`; };
+  const l = MENUS.filter(m => !m.voir || m.voir()), h = l.filter(m => m.cls === "main").map(btn).join("") + `<div class="outils">${l.filter(m => m.cls !== "main").map(btn).join("")}</div>`;
   if (h !== homeHtml) $("menus").innerHTML = homeHtml = h;
   const r = recentsHtml(); if (r !== recHtml) $("hRecents").innerHTML = recHtml = r;
 }
@@ -656,7 +657,7 @@ function layout() {
   const box = $("pages"), keepTop = box.scrollTop / Math.max(1, box.scrollHeight);
   if (vObs) vObs.disconnect(); vRendered.clear(); vGen++;
   box.classList.toggle("flip", vFlip); box.classList.toggle("zoomed", vZoom > 1.01); $("viewer").classList.toggle("flipm", vFlip);
-  $("vMode").innerHTML = vFlip ? "⇅<span> Défiler</span>" : "📖<span> Feuilleter</span>";
+  $("vMode").innerHTML = trait(vFlip ? '<path d="M10 5h28v16H10zM10 27h28v16H10z"/>' : '<path d="M24 12c-5-4-11-5-19-5v30c8 0 14 1 19 5 5-4 11-5 19-5V7c-8 0-14 1-19 5zM24 12v30"/>') + `<span>${vFlip ? "Défiler" : "Feuilleter"}</span>`;
   $("vMode").setAttribute("aria-label", vFlip ? "Lire en faisant défiler les pages" : "Feuilleter le catalogue page par page");
   const pg = (n, w) => `<div class="pg" data-p="${n}" style="width:${w}px;height:${Math.round(w * vRatio)}px"><span class="n">${n}</span></div>`;
   if (vFlip) {
@@ -1567,11 +1568,12 @@ function offState() {
   if (!ls.get("lastSync") || missing) return "miss";
   return "ok";
 }
+const HORLOGE = '<circle cx="24" cy="24" r="18"/><path d="M24 13v11l7 5"/>';
 function offBadge() {
   const b = $("offBadge"), s = offState(); if (!b || !s) return;
-  const L = { ok: ["✓", "Hors ligne OK"], prep: ["⏳", "Hors ligne en préparation"], dl: ["⏳", "Téléchargement en cours"], miss: ["⚠", "Documents incomplets"] }[s];
+  const L = { ok: ['<path d="m9 25 10 10 20-22"/>', "Hors ligne OK"], prep: [HORLOGE, "Hors ligne en préparation"], dl: [HORLOGE, "Téléchargement en cours"], miss: ['<path d="M24 8v20M24 38v1"/>', "Documents incomplets"] }[s];
   b.classList.remove("hidden"); b.classList.toggle("ok", s === "ok"); b.classList.toggle("wait", s !== "ok");
-  b.innerHTML = L[0] + '<span class="bl"> ' + L[1] + "</span>"; b.setAttribute("aria-label", L[1]);
+  b.innerHTML = trait(L[0]) + '<span class="bl">' + L[1] + "</span>"; b.setAttribute("aria-label", L[1]);
 }
 $("offBadge").onclick = () => {
   const s = offState(), missing = index.filter(f => shown(f) && !have.has(f.id)).length;
@@ -1584,7 +1586,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.15";
+const APPV = "v2.17";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
