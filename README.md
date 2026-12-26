@@ -1,4 +1,4 @@
-# LIDIS Commerciaux
+# LIDIS Commerce
 
 Appli tablette (PWA) : catalogues, books, offres et fiches techniques du Drive partagé « Catalogue en cours », téléchargés dans la tablette et consultables sans réseau.
 

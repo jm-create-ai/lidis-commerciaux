@@ -1,4 +1,4 @@
-// Réglages de l'appli LIDIS Commerciaux.
+// Réglages de l'appli LIDIS Commerce.
 // clientId : l'ID client OAuth créé dans console.cloud.google.com (type Application Web).
 window.LIDIS_CONFIG = {
   clientId: "1035729627055-a5qap3oadbfc3i2ulgtjrt4ngakvo9rd.apps.googleusercontent.com",
