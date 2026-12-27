@@ -299,6 +299,11 @@ body[data-view=home] .hsearch{display:flex}
 .phb.alt{background:var(--band);color:var(--navy)}
 #clientv{background:var(--bg);z-index:31}
 #cDit{position:fixed;left:14px;right:14px;bottom:calc(52px + env(safe-area-inset-bottom));z-index:30;max-width:520px;margin:0 auto;background:var(--navy);color:#fff;border-left:5px solid var(--gold);border-radius:var(--r);padding:12px 16px;box-shadow:var(--ombre)}#cDit b,#cDit small{display:block}
+/* Entrepôt du client : trois grands boutons, dorés tant que rien n'est choisi ; rappelé dans l'en-tête à chaque étape */
+.entr .cchips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:none;padding:0}.entr button{min-height:64px!important;background:var(--card)!important;border:2px solid var(--gold)!important;border-radius:var(--r)!important;font-size:16px!important;font-weight:800;color:var(--navy)}
+.entr .cchips:has([aria-pressed=true]) button{border-color:var(--line)!important}.entr .cchips button[aria-pressed=true]{background:var(--navy)!important;border-color:var(--navy)!important;color:#fff}.entr button[aria-pressed=true]::before{content:"✓ "}
+.entr.manque{outline:3px solid #b3261e;outline-offset:4px;border-radius:var(--r)}
+#cEntr{display:inline-block;margin-top:5px;padding:1px 9px;border-radius:var(--tag);background:#fff;color:var(--navy);font-style:normal;font-size:14px;font-weight:800}#cEntr.att{background:var(--gold)}
 /* Envoi en cours : les chevrons du logo défilent sur la réglette */
 .envoi{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px}#cBody>.envoi{margin-top:16px}.envoi h3{margin:0 0 14px;font-size:20px;color:var(--navy);font-weight:800}.envoi p{margin:14px 0 0}#mBody>.envoi,#mBody>.done{background:none;border:0;padding:4px 0 20px}#mBody>.done h3{margin:0 0 8px}#mBody>.done p{margin:0}
 .convoi{height:26px;background:var(--navy);border-radius:var(--tag);overflow:hidden}.convoi i{display:block;height:100%;width:calc(100% + 32px);margin-left:-32px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='26'%3E%3Cpath d='M6 5h7l7 8-7 8H6l7-8z' fill='%23fff' fill-opacity='.85'/%3E%3C/svg%3E") repeat-x;animation:convoi .9s linear infinite}
@@ -495,7 +500,7 @@ body:has(#testBand) #eBody{padding-bottom:70px}
 
 <div id="cDit" class="hidden" role="status"></div>
 <div class="viewer clientv hidden" id="clientv" role="dialog" aria-modal="true" aria-label="Nouveau client">
-  <div class="chead"><div class="ctop"><div><b id="cNom">Nouveau client</b><small id="cEtape"></small></div><button id="cClose">Enregistrer et quitter</button></div>
+  <div class="chead"><div class="ctop"><div><b id="cNom">Nouveau client</b><small id="cEtape"></small><em id="cEntr"></em></div><button id="cClose">Enregistrer et quitter</button></div>
   <div class="csteps" id="cSteps"></div></div>
   <div class="cbody"><div class="swrap" id="cBody"></div><button id="cDel" class="linkbtn cdel hidden">Supprimer ce dossier</button></div>
   <div class="cfoot"><p class="cerr" id="cErr"></p><div class="cbtns"><button id="cPrev">‹ Précédent</button><button class="primary" id="cNext">Suivant ›</button></div></div>

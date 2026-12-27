@@ -1752,7 +1752,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.36";
+const APPV = "v2.37";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2079,7 +2079,7 @@ function askSend(d) {
     envoi.then(() => { if (vue.isConnected) dessine(); }); // fenêtre fermée ou remplacée entre-temps : rien à afficher
   };
   const dessine = () => {
-    if (d.status === "envoye") { $("mBody").innerHTML = `<div class="done"><h3>✓ Dossier envoyé</h3><p>Le site et le dépôt l'ont reçu${d.clientMail ? `, et le client reçoit par e-mail ${d.clientMail}` : ""}.</p></div>`; return; }
+    if (d.status === "envoye") { $("mBody").innerHTML = `<div class="done"><h3>✓ Dossier envoyé</h3><p>L'entrepôt et la livraison l'ont reçu${d.clientMail ? `, et le client reçoit par e-mail ${d.clientMail}` : ""}.</p></div>`; return; }
     $("mBody").innerHTML = (d.status === "erreur" ? d.errCo ? `<p>La connexion à Google est à refaire : elle sera demandée à l'envoi.</p>` : motifHtml(d.err) : `<p>Ce dossier est complet. Il partira dès qu'il y a du réseau.</p>`)
       + `<div class="mrow"><button class="primary" id="dSendNow">Envoyer maintenant</button><button id="dEdit">Modifier</button></div><p class="shmsg" id="dMsg" role="status"></p>`;
     $("dSendNow").onclick = () => { if (!navigator.onLine) { $("dMsg").textContent = "Pas de réseau pour l'instant."; return; } suivre(sendDossier(d, true)); };
@@ -2391,7 +2391,7 @@ const cgvTexte = () => `J'ai lu et j'accepte les conditions générales de vente
 function stepHtml(n) {
   const f = F();
   if (n === 0) return `<h3>Le client</h3>
-    ${sec("Site LIDIS de rattachement *", "", chips("site", CL.sites))}
+    ${sec("Entrepôt LIDIS du client *", "C'est lui qui reçoit le dossier et qui livre.", `<div class="entr">${chips("site", CL.sites)}</div>`)}
     ${sec("Société", `<span id="cSiretMsg">Avec du réseau, le SIRET remplit la société, la TVA et l'adresse.</span>`, champs(`<div class="row">${inp("siret", "N° SIRET", { req: 1, im: "numeric", ph: "14 chiffres" })}<button type="button" id="cSiret" class="primary">Rechercher</button></div>
       ${inp("raison", "Dénomination sociale", { req: 1 })}${inp("siren", "SIREN", { im: "numeric", half: 1 })}${inp("tva", "N° TVA", { half: 1 })}`))}
     ${sec("Magasin", "", `<p class="lab">Activité *</p>` + chips("activite", CL.activites) + champs(inp("enseigne", "Enseigne" + (f.activite === "GMS" ? " (obligatoire pour une GMS)" : ""), { req: f.activite === "GMS" }) + inp("adresse", "Adresse du magasin", { req: 1 }) + cpVille("")))}
@@ -2429,7 +2429,7 @@ function stepHtml(n) {
 function missing(n) {
   const f = F(), m = [], need = (c, t) => { if (!c) m.push(t); };
   if (n === 0) {
-    need(CL.sites.includes(f.site), "site de rattachement");
+    need(CL.sites.includes(f.site), "entrepôt LIDIS du client");
     need(siretOk(f.siret), "SIRET valide (14 chiffres)"); need(f.raison, "dénomination sociale"); need(f.adresse && f.cp && f.ville, "adresse complète");
     need(f.responsable, "responsable"); need(f.activite, "activité"); need(f.activite !== "GMS" || f.enseigne, "enseigne"); need(mailOk(f.email), "e-mail principal valide");
     need(telOk(f.telFixe) || telOk(f.telPort), "un téléphone");
@@ -2459,7 +2459,7 @@ function recapHtml() {
   const bloc = (n, titre, lignes) => `<section class="recap"><header><b>${titre}</b><button type="button" class="linkbtn" data-goto="${n}" aria-label="Modifier : ${titre}">Modifier</button></header>
     <dl>${lignes.filter(l => l[1]).map(l => `<dt>${l[0]}</dt><dd>${esc(l[1])}</dd>`).join("")}</dl></section>`;
   return `<h3>Récapitulatif</h3><p class="hint">À relire avec le client avant sa signature.</p>
-    ${bloc(0, "Client", [["Site LIDIS", f.site], ["Société", f.raison], ["Enseigne", f.enseigne], ["SIRET", f.siret], ["N° TVA", f.tva], ["Activité", f.activite], ["Adresse", adresse(f.adresse, f.cp, f.ville)],
+    ${bloc(0, "Client", [["Entrepôt LIDIS", f.site], ["Société", f.raison], ["Enseigne", f.enseigne], ["SIRET", f.siret], ["N° TVA", f.tva], ["Activité", f.activite], ["Adresse", adresse(f.adresse, f.cp, f.ville)],
       ["Responsable", f.responsable], ["Téléphone", [f.telFixe, f.telPort].filter(Boolean).join(", ")], ["E-mail", f.email]])}
     ${bloc(1, "Adresses et règlement", [["Livraison", f.livIdem ? "Adresse du magasin" : adresse(f.livAdresse, f.livCp, f.livVille)],
       ["Facturation", f.facIdem ? "Adresse du magasin" : f.facSociete + ", " + adresse(f.facAdresse, f.facCp, f.facVille)],
@@ -2483,10 +2483,10 @@ function askDelete(d) {
 }
 $("cDel").onclick = () => { if (dCur) askDelete(dCur); };
 // En-tête : le nom du client dès qu'il est connu, et l'étape en cours
-function drawNom() { $("cNom").textContent = F().enseigne || F().raison || "Nouveau client"; $("cEtape").textContent = `Étape ${dStep + 1} : ${CL.steps[dStep]}`; }
+function drawNom() { $("cNom").textContent = F().enseigne || F().raison || "Nouveau client"; $("cEtape").textContent = `Étape ${dStep + 1} : ${CL.steps[dStep]}`; $("cEntr").textContent = F().site ? "Entrepôt " + F().site : "Entrepôt à choisir"; $("cEntr").classList.toggle("att", !F().site); }
 // « Suivant » refusé : les champs vides sont marqués et le premier ramené à l'écran (sans ouvrir le clavier)
 function marquer() {
-  const l = [...$("cBody").querySelectorAll(".fl[data-req]")].filter(x => !x.querySelector("input").value.trim()).concat([...$("cBody").querySelectorAll("[data-need]")].filter(x => !dCur.ph[x.dataset.need]));
+  const l = [...$("cBody").querySelectorAll(".fl[data-req]")].filter(x => !x.querySelector("input").value.trim()).concat([...$("cBody").querySelectorAll("[data-need]")].filter(x => !dCur.ph[x.dataset.need]), [...$("cBody").querySelectorAll(".entr")].filter(() => !F().site));
   for (const x of l) x.classList.add("manque");
   if (l.length) l.sort((a, b) => a.compareDocumentPosition(b) & 4 ? -1 : 1)[0].scrollIntoView({ block: "center" });
 }
@@ -2497,7 +2497,7 @@ function drawStep() {
   drawNom();
   $("cBody").innerHTML = stepHtml(dStep);
   $("cPrev").classList.toggle("hidden", dStep === 0);  $("cNext").disabled = false; // un envoi a pu rester en cours pour un autre dossier
-  $("cNext").textContent = dStep === SIGNATURE ? "Valider et envoyer" : dRetour ? "Revenir au récapitulatif" : dStep === RECAP ? "Le client confirme ›" : "Suivant ›";
+  $("cNext").textContent = dStep === SIGNATURE ? "Valider et envoyer à " + F().site : dRetour ? "Revenir au récapitulatif" : dStep === RECAP ? "Le client confirme ›" : "Suivant ›";
   $("cDel").classList.toggle("hidden", dCur.status !== "brouillon"); $("cClose").textContent = "Enregistrer et quitter";
   $("cErr").textContent = ""; $("cBody").scrollTop = 0; $("clientv").querySelector(".cbody").scrollTop = 0;
   if (dStep === SIGNATURE) { showCgv(); initSig(); prepareJeton(); }
@@ -2543,7 +2543,8 @@ $("cBody").addEventListener("click", async e => {
   if (c) {
     const box = c.parentElement, k = box.dataset.ck, v = c.dataset.v;
     if (box.dataset.multi === "1") { const a = new Set(f[k] || []); a.has(v) ? a.delete(v) : a.add(v); f[k] = [...a]; }
-    else f[k] = f[k] === v && k !== "qualite" ? "" : v;
+    else f[k] = f[k] === v && k !== "qualite" && k !== "site" ? "" : v;
+    if (k === "site") { drawNom(); box.closest(".entr").classList.remove("manque"); }
     await dSave(); const y = $("clientv").querySelector(".cbody").scrollTop; if (k === "activite") { drawStep(); $("clientv").querySelector(".cbody").scrollTop = y; }
     else for (const b of box.children) b.setAttribute("aria-pressed", box.dataset.multi === "1" ? (f[k] || []).includes(b.dataset.v) : f[k] === b.dataset.v);
     return;
@@ -2578,7 +2579,7 @@ function envoiFini(d, site, sent) {
   if (dCur !== d) return; // écran quitté pendant l'envoi
   $("cNext").disabled = false;
   $("cBody").innerHTML = sent
-    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti au site de ${esc(site)}.</li><li>La fiche livraison est partie au dépôt de ${esc(site)}.</li>${d.clientMail ? `<li>Le client reçoit par e-mail ${d.clientMail}.</li>` : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
+    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti à l'entrepôt de ${esc(site)}.</li><li>La fiche livraison est partie à son équipe de livraison.</li>${d.clientMail ? `<li>Le client reçoit par e-mail ${d.clientMail}.</li>` : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
       ${kbisOuvert(d) ? `<div class="kbis"><p><b>Il manque le Kbis</b><small>Ajoutez-le dès que vous l'avez, depuis « Mes dossiers clients ». L'app vous le rappellera.</small></p><div><button type="button" class="primary" id="cKbisMail">Le demander au client par e-mail</button></div></div>` : ""}`
     : navigator.onLine
     ? `<div class="done att"><h3>Le dossier n'est pas encore parti</h3>${d.errCo ? "<p>La connexion à Google est à refaire. Touchez le bouton : le dossier partira juste après.</p>" : motifHtml(d.err, "")}<button type="button" class="primary wide" id="cRenvoi">${d.errCo ? "Se reconnecter et envoyer" : "Réessayer l'envoi"}</button><p class="hint" style="margin:12px 0 0">Tout est enregistré sur l'appareil. Vous pouvez aussi l'envoyer plus tard, depuis « Création client ».</p></div>`
@@ -2700,6 +2701,7 @@ function initSig() {
 /* Envoi au script de suivi. Renvoie true si le dossier est parti. */
 function sendDossier(d, interactive) { return d.status === "envoye" ? Promise.resolve(true) : enCours(d.id, () => dossierEnvoi(d, interactive)); }
 async function dossierEnvoi(d, interactive) {
+  if (!CL.sites.includes(d.f.site)) { d.status = "erreur"; d.errCo = false; d.err = "Entrepôt LIDIS non choisi : touchez « Modifier », c'est à l'étape 1."; await dSave(); return false; }
   if (!navigator.onLine) { d.status = "attente"; await dSave(); renderDossiers(); return false; }
   try {
     const tok = interactive ? await getToken() : (token && tokenExp > Date.now() + 60000 ? token : null);
