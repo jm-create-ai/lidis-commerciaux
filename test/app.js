@@ -539,7 +539,7 @@ const MENUS = [
   { id: "catalogues", cls: "main", titre: "Catalogues", sous: () => plur(index.filter(shown).length, "document", "documents"), ouvre: () => goCat() },
   { id: "client", titre: "Création client", icone: trait('<circle cx="19" cy="15" r="8"/><path d="M5 41c0-8 6-13 14-13 4 0 7 1 9 3M37 27v14M30 34h14"/>'),
     pastille: () => kbisDus().length, pasLib: ["Kbis à ajouter", "Kbis à ajouter"],
-    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length, k = kbisDus().length; return [n ? plur(n, "dossier en cours", "dossiers en cours") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean).join(", ") || "Remplir un dossier chez le client"; }, ouvre: () => openClient(null) },
+    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length, k = kbisDus().length; return [n ? plur(n, "dossier en cours", "dossiers en cours") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean).join(", ") || "Remplir un dossier chez le client"; }, ouvre: () => startClient() },
   { id: "stock", titre: "Stock & DDM", icone: trait('<path d="M6 15 24 6l18 9v19l-18 9-18-9zM6 15l18 9 18-9M24 24v19"/>'),
     sous: () => "Stock du " + new Date(stock.at).toLocaleDateString("fr-FR"), ouvre: () => openStock(), voir: () => !!stock },
   { id: "encours", titre: "Encours clients", icone: trait('<path d="M10 5h20l8 8v30H10zM30 5v8h8M31 22a8 8 0 1 0 0 11M15 26h11M15 30h11"/>'),
@@ -1745,7 +1745,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.30";
+const APPV = "v2.31";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2048,7 +2048,7 @@ function renderDossiers() {
   box.classList.toggle("hidden", !list.length);
   box.innerHTML = list.length ? `<h3>Mes dossiers clients</h3>` + list.map(d => {
     const [lab, cls] = kbisOuvert(d) ? kbisLabel(d) : d.code ? ["Compte ouvert", "ok"] : statusLabel(d), nm = d.f.raison || d.f.enseigne || "Nouveau client";
-    return `<button class="dos" data-dos="${esc(d.id)}"><span><b>${esc(nm)}</b><small>${esc(d.f.ville || "")}${d.f.ville ? " · " : ""}${new Date(d.updated).toLocaleDateString("fr-FR")}${d.code ? " · code client " + esc(d.code) : ""}</small></span><em class="st ${cls}">${esc(lab)}</em></button>`;
+    return `<button class="dos" data-dos="${esc(d.id)}"><span><b>${esc(nm)}</b><small>${d.status === "brouillon" ? `Étape ${dEtape(d)} sur ${CL.steps.length} · ` : ""}${esc(d.f.ville || "")}${d.f.ville ? " · " : ""}${new Date(d.updated).toLocaleDateString("fr-FR")}${d.code ? " · code client " + esc(d.code) : ""}</small></span><em class="st ${cls}">${esc(lab)}</em></button>`;
   }).join("") : "";
 }
 $("dossiers").onclick = e => {
@@ -2190,7 +2190,37 @@ function openClient(d) {
   $("clientv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ c: 1 }, "");
   drawStep(); track("client", null, d ? "reprise" : "nouveau");
 }
-function closeClient() { $("clientv").classList.add("hidden"); document.body.style.overflow = ""; if (dCur) { const empty = !dCur.f.siret && !dCur.f.raison && !Object.keys(dCur.ph).length; if (empty && dCur.status === "brouillon") dossiers = dossiers.filter(x => x !== dCur); } dCur = null; dSave(); renderDossiers(); }
+// Quelque chose a-t-il été saisi ? (sinon, quitter ne laisse pas de brouillon vide)
+function dSaisi(d) {
+  const net = f => JSON.stringify(Object.keys(f).filter(k => k[0] !== "_" && k !== "plages" && f[k] !== "").sort().map(k => [k, f[k]]));
+  return !!d.sig || !!d.gps || Object.keys(d.ph).length > 0 || net(d.f) !== net(dNew().f);
+}
+async function closeClient() {
+  if ($("clientv").contains(document.activeElement)) document.activeElement.blur(); // le champ en cours est validé avant de quitter
+  $("clientv").classList.add("hidden"); document.body.style.overflow = "";
+  const d = dCur, brouillon = d && d.status === "brouillon" && dossiers.includes(d), garde = brouillon && dSaisi(d);
+  if (d) clearTimeout(d._t);
+  if (brouillon && !garde) dossiers = dossiers.filter(x => x !== d);
+  if (garde) d.updated = Date.now();
+  dCur = null; renderDossiers();
+  try { await dSave(); if (garde) dDire(`<b>Dossier enregistré${d.f.raison ? " : " + esc(d.f.raison) : ""}</b><small>Pour le reprendre à l'étape ${dEtape(d)}, touchez « Création client ».</small>`); }
+  catch (e) { reportError("Brouillon client", e); if (garde) dDire(`<b>Le dossier n'a pas pu être enregistré</b><small>Il reste ouvert tant que l'app n'est pas fermée. Libérez de la place sur l'appareil, puis rouvrez-le et quittez à nouveau.</small>`); }
+}
+const dEtape = d => Math.min(d.step || 0, SIGNATURE) + 1;
+let dDireT; function dDire(html) { const b = $("cDit"); b.innerHTML = html; b.classList.remove("hidden"); clearTimeout(dDireT); dDireT = setTimeout(() => b.classList.add("hidden"), 7000); }
+// « Création client » : s'il y a des dossiers à terminer, on propose d'abord de les reprendre
+function startClient() {
+  const l = dossiers.filter(d => d.status === "brouillon").sort((a, b) => b.updated - a.updated);
+  $("cDit").classList.add("hidden");
+  if (!l.length) return openClient(null);
+  $("mt").textContent = "Création client";
+  $("mBody").innerHTML = `<p>${l.length > 1 ? "Ces dossiers sont à terminer." : "Un dossier est à terminer."}</p><div class="dossiers">${l.map(d => `<button type="button" class="dos" data-rep="${esc(d.id)}"><span><b>${esc(d.f.raison || d.f.enseigne || "Nouveau client")}</b><small>Étape ${dEtape(d)} sur ${CL.steps.length} : ${esc(CL.steps[dEtape(d) - 1])}</small></span><em class="st draft">Reprendre</em></button>`).join("")}</div>
+    <button type="button" class="wide" id="dNeuf" style="margin:12px 0">Nouveau client</button>`;
+  const close = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  $("ok").textContent = "Fermer"; $("ok").onclick = close; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
+  $("dNeuf").onclick = () => { close(); openClient(null); };
+  for (const b of $("mBody").querySelectorAll("[data-rep]")) b.onclick = () => { close(); openClient(dossiers.find(d => d.id === b.dataset.rep)); };
+}
 $("cClose").onclick = () => history.back();
 addEventListener("popstate", () => { if (!$("clientv").classList.contains("hidden")) closeClient(); });
 
@@ -2410,12 +2440,13 @@ function askDelete(d) {
 }
 $("cDel").onclick = () => { if (dCur) askDelete(dCur); };
 function drawStep() {
+  if (!dCur) return; // écran quitté pendant la lecture d'une photo
   idFactureDefaut(F());
   $("cSteps").innerHTML = CL.steps.map((s, i) => `<button type="button" data-step="${i}" class="${i === dStep ? "on" : i < dStep ? "done" : ""}"><b>${i + 1}</b><span>${s}</span></button>`).join("");
   $("cBody").innerHTML = stepHtml(dStep);
   $("cPrev").classList.toggle("hidden", dStep === 0);
   $("cNext").textContent = dStep === SIGNATURE ? "Valider et envoyer" : dRetour ? "Revenir au récapitulatif" : dStep === RECAP ? "Le client confirme ›" : "Suivant ›";
-  $("cDel").classList.toggle("hidden", dCur.status !== "brouillon");
+  $("cDel").classList.toggle("hidden", dCur.status !== "brouillon"); $("cClose").textContent = "Enregistrer et quitter";
   $("cErr").textContent = ""; $("cBody").scrollTop = 0; $("clientv").querySelector(".cbody").scrollTop = 0;
   if (dStep === SIGNATURE) { showCgv(); initSig(); }
 }
@@ -2431,6 +2462,7 @@ $("cBody").addEventListener("input", e => {
   clearTimeout(dCur._t); dCur._t = setTimeout(dSave, 400);
 });
 $("cBody").addEventListener("change", async e => {
+  if (!dCur) return;
   const t = e.target, f = F();
   if (t.tagName === "SELECT" && t.dataset.hc) return horAction(t.dataset.hc, t.value);
   if (t.type === "checkbox" && t.dataset.k) { f[t.dataset.k] = t.checked;
@@ -2440,7 +2472,8 @@ $("cBody").addEventListener("change", async e => {
   if (t.dataset.k === "idFacture") { f.idFacture = idFactureNet(t.value); idFactureDefaut(f); t.value = f.idFacture || ""; dSave(); }
   if (t.dataset.k === "siret") { f.siret = digits(t.value); t.value = f.siret; dSave(); }
   if (t.dataset.ph && t.files && t.files[0]) {
-    try { dCur.ph[t.dataset.ph] = await readPhoto(t.files[0]); await dSave(); drawStep(); }
+    const d = dCur;
+    try { d.ph[t.dataset.ph] = await readPhoto(t.files[0]); await dSave(); if (dCur === d) drawStep(); }
     catch (err) { $("cErr").textContent = err.message || "Photo impossible."; }
   }
 });
@@ -2470,7 +2503,7 @@ $("cNext").onclick = async () => {
   if (m.length) { $("cErr").textContent = "À compléter : " + m.join(", ") + "."; return; }
   if (dStep < SIGNATURE) { dStep = dCur.step = dRetour ? RECAP : dStep + 1; dRetour = false; await dSave(); drawStep(); return; }
   for (let i = 0; i < RECAP; i++) if (missing(i).length) { dStep = dCur.step = i; drawStep(); $("cErr").textContent = "À compléter : " + missing(i).join(", ") + "."; return; }
-  const d = dCur, site = d.f.site; d.status = "attente"; $("cDel").classList.add("hidden"); d.validated = Date.now(); await dSave();
+  const d = dCur, site = d.f.site; d.status = "attente"; $("cDel").classList.add("hidden"); $("cClose").textContent = "‹ Retour"; d.validated = Date.now(); await dSave();
   $("cNext").disabled = true; $("cErr").textContent = "Envoi du dossier…";
   const sent = await sendDossier(d, true);
   $("cNext").disabled = false;
