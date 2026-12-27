@@ -1620,22 +1620,22 @@ const encJour = n => { const d = new Date(); d.setDate(d.getDate() + n); return 
 const isoJour = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const encAuj = () => isoJour(new Date()), encIso = n => isoJour(encJour(n));
 const encDate = s => s.slice(8, 10) + "/" + s.slice(5, 7);
-// Même forme que la balance âgée : délai de paiement, sa durée maximale en jours, puis le dû par âge de facture (moins de 30 j, 31 à 60, 61 à 90, plus de 90)
+// Même forme que la balance âgée par date d'échéance : délai de paiement, échu par tranche (1 à 30 j, 31 à 60, 61 à 90, plus de 90), puis non échu
 const encExemple = () => ({
-  exemple: true, role: "exemple", compte: "", codes: ["A"], noms: { A: "Commercial A", B: "Commercial B", C: "Commercial C" }, date: encAuj(), base: "facture",
+  exemple: true, role: "exemple", compte: "", codes: ["A"], noms: { A: "Commercial A", B: "Commercial B", C: "Commercial C" }, date: encAuj(), base: "echeance",
   clients: [
-    ["T001", "Épicerie Exemple", "A", "+30 J", 30, [1400, 1050, 1850, 0]],
-    ["T002", "Bar Fictif", "A", "+28 J", 28, [900, 2150, 0, 0], [{ t: "promesse", le: encIso(-9), pour: encIso(-2), txt: "Virement annoncé par le gérant", par: "commercial.a" }]],
-    ["T003", "Camping Modèle", "A", "+45 J", 45, [3200, 1300, 0, 0]],
-    ["T004", "Supérette Inventée", "A", "+30 J", 30, [4500, 0, 0, 4100], [{ t: "contact", le: encIso(-3), pour: encIso(0), txt: "Le gérant rappelle après son inventaire", act: "Passer le voir", par: "commercial.a" }]],
-    ["T005", "Boulangerie Imaginaire", "A", "+28 J", 28, [720, 480, 0, 0], [{ t: "litige", le: encIso(-5), pour: encIso(2), txt: "Un colis manquant à la livraison", act: "Vérifier la livraison", par: "commercial.a" }]],
-    ["T006", "Tabac-Presse Démo", "A", "+30 J", 30, [1650, 380, 0, 0]],
-    ["T007", "Restaurant Factice", "B", "+30 J", 30, [2100, 1700, 0, 3900]],
-    ["T008", "Station Exemple", "B", "+30 J", 30, [2600, 0, 0, 0]],
-    ["T009", "Snack Prototype", "B", "+21 J", 21, [800, 650, 0, 0]],
-    ["T010", "Cave Témoin", "C", "+60 J", 60, [3400, 5200, 0, 0]],
-    ["T011", "Crêperie Virtuelle", "C", "+30 J", 30, [950, 1250, 0, 0]]
-  ].map(([id, nom, com, delai, max, t, n]) => ({ id, nom, com, delai, max, t, non: 0, n: n || [] }))
+    ["T001", "Épicerie Exemple", "A", "+30 J", [1050, 1850, 0, 0], 1400],
+    ["T002", "Bar Fictif", "A", "+28 J", [2150, 0, 0, 0], 900, [{ t: "promesse", le: encIso(-9), pour: encIso(-2), txt: "Virement annoncé par le gérant", par: "commercial.a" }]],
+    ["T003", "Camping Modèle", "A", "+45 J", [0, 0, 0, 0], 4500],
+    ["T004", "Supérette Inventée", "A", "+30 J", [0, 0, 4100, 0], 4500, [{ t: "contact", le: encIso(-3), pour: encIso(0), txt: "Le gérant rappelle après son inventaire", act: "Passer le voir", par: "commercial.a" }]],
+    ["T005", "Boulangerie Imaginaire", "A", "+28 J", [480, 0, 0, 0], 720, [{ t: "litige", le: encIso(-5), pour: encIso(2), txt: "Un colis manquant à la livraison", act: "Vérifier la livraison", par: "commercial.a" }]],
+    ["T006", "Tabac-Presse Démo", "A", "+30 J", [380, 0, 0, 0], 1650],
+    ["T007", "Restaurant Factice", "B", "+30 J", [1700, 0, 3900, 0], 2100],
+    ["T008", "Station Exemple", "B", "+30 J", [0, 0, 0, 0], 2600],
+    ["T009", "Snack Prototype", "B", "+21 J", [650, 0, 0, 0], 800],
+    ["T010", "Cave Témoin", "C", "+60 J", [0, 0, 0, 0], 8600],
+    ["T011", "Crêperie Virtuelle", "C", "+30 J", [1250, 0, 0, 0], 950]
+  ].map(([id, nom, com, delai, t, non, n]) => ({ id, nom, com, delai, max: 0, t, non, n: n || [] }))
 });
 let encSrv = null, encEx = null, encLu = 0, encEtape = "", encErr = "", encTour = 0;
 let encDir = false, encTous = false, encCom = null, encId = null, encForm = null, encMail = false, encOk = "", encEnvoi = false, encTop = 0, encPlus = 0;
@@ -1669,7 +1669,9 @@ function encCompte() {
 }
 
 const ENC_T = { contact: ["J'ai appelé", "Client appelé", "Ce que le client a répondu"], promesse: ["Promesse de règlement", "Promesse de règlement", "Commentaire (facultatif)"], litige: ["Litige", "Litige", "Motif du litige"] };
-const encRetard = b => "retard d'au moins " + plur(b.j, "jour", "jours");
+// Par date d'échéance, la tranche de retard est exacte ; par date de facture, on ne connaît qu'un minimum
+const encSur = () => encD().base === "echeance", encMinimum = () => encSur() ? "" : ", au moins";
+const encRetard = b => encSur() ? "retard de " + ({ 1: "1 à 30 jours", 31: "31 à 60 jours", 61: "61 à 90 jours" }[b.j] || "plus de 90 jours") : "retard d'au moins " + plur(b.j, "jour", "jours");
 function encEtat(c) {
   const b = encBilan_(c, encD().base), x = encTache_(c, b, encAuj()), n = c.n[0], why = [];
   if (b.retard) why.push(encRetard(b));
@@ -1710,7 +1712,7 @@ function encHome() {
   const cherche = $("eq") ? $("eq").value : "", l = encVus(), es = l.map(encEtat), nr = es.filter(e => e.retard).length, tuile = (n, v, c) => `<div class="ek ${c || ""}"><small>${n}</small><b>${v}</b></div>`;
   $("eBody").innerHTML = `${encSrv && encErr ? `<p class="shwarn" role="alert">${esc(encErr)} Les chiffres affichés sont ceux de la lecture précédente.</p>` : ""}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">Vue commercial</button><button type="button" data-ev="1" aria-pressed="${encDir}">Vue direction</button></div>` : ""}
     ${encDir ? "" : encAFaire()}
-    <div class="eks">${tuile("Encours total", eur(Math.round(encSum(es, e => e.du))))}${tuile("En retard, au moins", eur(Math.round(encSum(es, e => e.retard))), "bad")}${tuile("Clients en retard", nr.toLocaleString("fr-FR") + " sur " + l.length.toLocaleString("fr-FR"))}</div>
+    <div class="eks">${tuile("Encours total", eur(Math.round(encSum(es, e => e.du))))}${tuile("En retard" + encMinimum(), eur(Math.round(encSum(es, e => e.retard))), "bad")}${tuile("Clients en retard", nr.toLocaleString("fr-FR") + " sur " + l.length.toLocaleString("fr-FR"))}</div>
     ${encDir ? encTableau() : ""}
     <input id="eq" type="search" placeholder="Nom ou code client" aria-label="Rechercher un client" autocomplete="off">
     <div class="seg hz efil" role="group" aria-label="Filtre"><button type="button" data-ef="0" aria-pressed="${!encTous}">En retard (${nr.toLocaleString("fr-FR")})</button><button type="button" data-ef="1" aria-pressed="${encTous}">Tous (${l.length.toLocaleString("fr-FR")})</button></div>
@@ -1736,14 +1738,14 @@ function encFiche() {
   const revient = f && (f.t === "promesse" ? "Ce client reviendra dans votre liste le lendemain de cette date si le règlement n'est pas arrivé." : "Ce client reviendra dans votre liste à cette date s'il est toujours en retard.");
   $("eBody").innerHTML = `<div class="efh">${encDot(e.niv)}<div><h3>${esc(c.nom)}</h3><small>${esc(c.id)} · ${esc(encNom(c.com))}</small></div></div>
     <p class="ewhy ${ENC_NIV[e.niv][0]}">${ENC_NIV[e.niv][1]}${e.retard ? " : " + esc(e.why) : ""}</p>
-    <div class="eks two"><div class="ek"><small>Encours</small><b>${eur(e.du)}</b></div><div class="ek bad"><small>En retard, au moins</small><b>${eur(e.retard)}</b></div></div>
+    <div class="eks two"><div class="ek"><small>Encours</small><b>${eur(e.du)}</b></div><div class="ek bad"><small>En retard${encMinimum()}</small><b>${eur(e.retard)}</b></div></div>
     ${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}
     <h4>Qu'a répondu le client ?</h4><div class="eact ert">${Object.keys(ENC_T).map(k => `<button type="button" data-en="${k}" aria-pressed="${!!f && f.t === k}" ${encEnvoi ? "disabled" : ""}>${ENC_T[k][0]}</button>`).join("")}</div>
     ${f ? `<div class="efm">${f.t === "promesse" ? "" : `<p class="eqa" id="eQa">Quelle est la prochaine action ?</p><div class="cchips" role="group" aria-labelledby="eQa">${ENC_ACTIONS[f.t].map(a => `<button type="button" data-eac="${esc(a)}" aria-pressed="${f.act === a}" ${encEnvoi ? "disabled" : ""}>${a}</button>`).join("")}</div>`}
       <label class="fl"><span>${f.t === "promesse" ? "Date de règlement promise" : `À faire le (dans ${ENC_SUITE[f.t]} jours au plus)`}</span><input type="date" id="eDt" value="${esc(f.pour)}" min="${encIso(encMin(f.t))}" max="${encIso(ENC_SUITE[f.t])}" ${encEnvoi ? "disabled" : ""}></label>
       <label class="fl"><span>${ENC_T[f.t][2]}</span><input id="eCm" autocomplete="off" maxlength="200" value="${esc(f.txt)}" ${encEnvoi ? "disabled" : ""}></label><p class="hint ehint">${revient}</p>
       <button type="button" class="primary wide" data-ea="ok" ${encEnvoi ? "disabled" : ""}>${encEnvoi ? "Enregistrement…" : "Enregistrer"}</button></div>` : ""}
-    <h4>Ancienneté des factures</h4><div class="etw"><table class="etab"><thead><tr><th scope="col">Âge</th><th scope="col">Montant</th><th scope="col">Situation</th></tr></thead><tbody>${lignes}</tbody></table></div>
+    <h4>${encSur() ? "Détail de l'encours" : "Ancienneté des factures"}</h4><div class="etw"><table class="etab"><thead><tr><th scope="col">${encSur() ? "Échéance" : "Âge"}</th><th scope="col">Montant</th><th scope="col">Situation</th></tr></thead><tbody>${lignes}</tbody></table></div>
     <p class="hint ehint">Délai de paiement : ${esc((c.delai || "").trim() || "non indiqué, 30 jours retenus")}.${base === "facture" ? " La balance donne l'âge des factures, pas leur échéance : le retard affiché est un minimum." : ""}</p>
     ${e.retard ? `<details class="more emg"><summary>Message à envoyer au client</summary><textarea class="lkta" id="eTxt" rows="11" aria-label="Message au client">${esc(encTexte(c))}</textarea><div class="eact">${!isDesktop() && navigator.share ? `<button type="button" data-ea="part">Envoyer par une autre appli</button>` : ""}<button type="button" data-ea="cop">Copier le texte</button></div><p class="hint" id="eCop" role="status"></p></details>` : ""}
     <h4>Historique</h4>${c.n.length ? `<ul class="nl">${c.n.map(x => `<li class="ehi"><b>${ENC_T[x.t][1]}${x.t === "promesse" ? " pour le " + encDate(x.pour) : ""}</b>${x.t !== "promesse" && x.act ? `<small><strong>${esc(x.act)}${x.pour ? " le " + encDate(x.pour) : ""}</strong></small>` : ""}<small>${encDate(x.le)}${x.par ? " · " + esc(x.par) : ""}${x.txt ? " · " + esc(x.txt) : ""}</small></li>`).join("")}</ul>` : `<p class="hint ehint">Aucune réponse notée pour ce client.</p>`}`;
@@ -1880,7 +1882,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.43";
+const APPV = "v2.44";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
