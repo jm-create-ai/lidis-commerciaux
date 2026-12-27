@@ -1745,7 +1745,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.24";
+const APPV = "v2.25";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2210,7 +2210,7 @@ function stepHtml(n) {
     <h4>Activité *</h4>${chips("activite", CL.activites)}${inp("enseigne", "Enseigne" + (f.activite === "GMS" ? " (obligatoire pour une GMS)" : ""), { req: f.activite === "GMS" })}
     ${inp("telFixe", "Téléphone fixe", { type: "tel", half: 1 })}${inp("telPort", "Portable", { type: "tel", half: 1 })}
     ${inp("email", "E-mail principal", { req: 1, type: "email" })}
-    <p class="hint">Les conditions générales de vente partent à cette adresse dès que vous touchez « Suivant ».</p>
+    <p class="hint">Le client y recevra le récapitulatif de son ouverture de compte et les CGV signées.</p>
     ${inp("idFacture", "Adresse de facturation électronique (si connue)", { ph: "Identifiant de réception des factures électroniques" })}`;
   if (n === 1) return `<h3>Adresses et règlement</h3>
     ${tog("livIdem", "Livraison à l'adresse du magasin")}${f.livIdem ? "" : adr("liv", "Adresse de livraison")}
@@ -2250,7 +2250,6 @@ function stepHtml(n) {
     ${dCur.ph.kbis ? "" : `<p class="hint">Pas de Kbis sous la main ? Envoyez le dossier sans : l'app vous rappellera de l'ajouter.</p>`}${photo("autre", "Autre pièce (facultatif)", false, true)}
     <p class="hint">✓ Le RIB a déjà été fourni à l'étape 2.</p>
     <h4>Conditions générales de vente</h4><div class="cgv" id="cCgv"><p class="hint">Chargement des CGV…</p></div>
-    <p class="hint">${esc(cgvMailTxt(dCur))}</p>
     ${tog("cgvOk", "Le client a lu et accepte les conditions générales de vente *")}
     ${f._resigner && !dCur.sig ? '<p class="hint warn">La fiche a changé après la signature : le client doit signer à nouveau.</p>' : ""}
     ${inp("sigNom", "Nom du signataire", { req: 1 })}<h4>Qualité *</h4>${chips("qualite", CL.qualites)}
@@ -2367,7 +2366,6 @@ $("cPrev").onclick = () => { if (dStep > 0) { dRetour = false; dStep = dCur.step
 $("cNext").onclick = async () => {
   const m = missing(dStep);
   if (m.length) { $("cErr").textContent = "À compléter : " + m.join(", ") + "."; return; }
-  if (dStep === 0) sendCgv(dCur, true); // sans attendre : la saisie continue pendant l'envoi
   if (dStep < SIGNATURE) { dStep = dCur.step = dRetour ? RECAP : dStep + 1; dRetour = false; await dSave(); drawStep(); return; }
   for (let i = 0; i < RECAP; i++) if (missing(i).length) { dStep = dCur.step = i; drawStep(); $("cErr").textContent = "À compléter : " + missing(i).join(", ") + "."; return; }
   const d = dCur, site = d.f.site; d.status = "attente"; $("cDel").classList.add("hidden"); d.validated = Date.now(); await dSave();
@@ -2375,7 +2373,7 @@ $("cNext").onclick = async () => {
   const sent = await sendDossier(d, true);
   $("cNext").disabled = false;
   $("cBody").innerHTML = sent
-    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti au site de ${esc(site)}.</li><li>La fiche livraison est partie au dépôt de ${esc(site)}.</li>${d.clientMail ? "<li>Le client reçoit par e-mail les CGV et son acceptation signée.</li>" : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
+    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti au site de ${esc(site)}.</li><li>La fiche livraison est partie au dépôt de ${esc(site)}.</li>${d.clientMail ? `<li>Le client reçoit par e-mail ${d.clientMail}.</li>` : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
       ${kbisOuvert(d) ? `<div class="kbis"><p><b>Il manque le Kbis</b><small>Ajoutez-le dès que vous l'avez, depuis « Mes dossiers clients ». L'app vous le rappellera.</small></p><div><button type="button" class="primary" id="cKbisMail">Le demander au client par e-mail</button></div></div>` : ""}`
     : `<div class="done"><h3>Dossier enregistré, en attente d'envoi</h3><p>${esc(d.err ? "L'envoi n'a pas abouti (" + d.err + ")." : "Pas de réseau pour l'instant.")}</p><p class="hint">Il partira tout seul à la prochaine mise à jour avec du réseau. Vous le retrouvez dans « Mes dossiers clients ».</p></div>`;
   if ($("cKbisMail")) $("cKbisMail").onclick = () => kbisMail(d);
@@ -2453,28 +2451,6 @@ function initSig() {
   cv.onpointerup = cv.onpointercancel = () => { if (!last) return; last = null; dCur.sig = cv.toDataURL("image/png"); delete dCur.f._resigner; dSave(); };
 }
 
-/* CGV envoyées au client dès que son adresse est connue (fin de l'étape 1), pour qu'il puisse les lire avant de signer.
-   Le second e-mail, CGV et acceptation signée, part du script à la réception du dossier. Sans réseau, l'envoi attend ;
-   si le dossier est validé entre-temps, seul le second part. d.cgvMail = { to, st: « envoi », « attente », « ok », at, err } */
-const cgvMailTxt = d => { const m = d.cgvMail; return !m ? "" : m.st === "ok" ? `✓ CGV envoyées à ${m.to} le ${new Date(m.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}.` : m.st === "envoi" ? `Envoi des CGV à ${m.to} en cours.` : `Les CGV ne sont pas encore parties à ${m.to}${m.err ? " (" + m.err + ")" : ""} : le client les recevra au plus tard avec son dossier signé.`; };
-const cgvEnvois = new Set();
-async function sendCgv(d, interactive) {
-  const to = String(d.f.email || "").trim();
-  if (!mailOk(to) || cgvEnvois.has(d.id) || (d.cgvMail && d.cgvMail.st === "ok" && d.cgvMail.to === to)) return;
-  cgvEnvois.add(d.id); d.cgvMail = { to, st: navigator.onLine ? "envoi" : "attente" };
-  try {
-    if (!navigator.onLine) return;
-    const tok = interactive ? await getToken() : (token && tokenExp > Date.now() + 60000 ? token : null), c = await get("meta", "cgv");
-    if (!tok || !c) { d.cgvMail = { to, st: "attente", err: c ? "" : "CGV absentes de la tablette" }; return; }
-    const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token: tok, action: "cgv", id: d.id, test: TEST, to, raison: d.f.raison || "", cgv: { id: c.id, sha256: c.sha256 } }) });
-    const j = await r.json();
-    if (!j || !j.ok) throw new Error((j && j.error) || "réponse invalide");
-    if (!j.cgv) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien envoyer
-    d.cgvMail = { to, st: "ok", at: Date.now() };
-  } catch (e) { d.cgvMail = { to, st: "attente", err: e.message || "erreur" }; reportError("CGV client", e); }
-  finally { cgvEnvois.delete(d.id); if (dossiers.includes(d) && d.status !== "envoye") await put("meta", "dossiers", dossiers); }
-}
-
 /* Envoi au script de suivi. Renvoie true si le dossier est parti. */
 async function sendDossier(d, interactive) {
   if (d.status === "envoye" || d._sending) return d.status === "envoye";
@@ -2485,15 +2461,15 @@ async function sendDossier(d, interactive) {
     if (!tok) { d.status = "attente"; return false; }
     const payload = { id: d.id, test: TEST, commercial: ls.get("email") || "", created: d.created, validated: d.validated || Date.now(),
       f: Object.fromEntries(Object.entries(d.f).filter(([k]) => !k.startsWith("_"))), ph: d.ph, sig: d.sig, gps: d.gps,
-      cgv: d.cgv || null, cgvEnvoyees: d.cgvMail && d.cgvMail.st === "ok" ? d.cgvMail.at : 0, reglement: CL.reglement, appv: APPV };
+      cgv: d.cgv || null, reglement: CL.reglement, appv: APPV };
     const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token: tok, action: "dossier", dossier: payload }) });
     const j = await r.json();
     if (!j || !j.ok) throw new Error(j && j.error === "auth" ? "session expirée" : (j && j.error) || "réponse invalide");
     if (!j.folder) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
     // Envoyé : on ne garde que le résumé, jamais les pièces, photos ni signature (et l'e-mail du client tant que son Kbis manque, pour le lui demander)
     const sansKbis = !payload.ph.kbis;
-    Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", folder: j.folder || "", clientMail: !!j.client, sante: j.sante || "" });
-    delete d.cgv; delete d.cgvMail;
+    Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", folder: j.folder || "", clientMail: j.recap ? "son récapitulatif et les CGV signées" : j.client ? "les CGV et son acceptation signée" : "", sante: j.sante || "" });
+    delete d.cgv; delete d.cgvMail; // cgvMail : ancien envoi des CGV à l'étape 1 (v2.10 à v2.24)
     d.f = { raison: d.f.raison, ville: d.f.ville, siret: d.f.siret, ...(sansKbis ? { email: d.f.email } : {}) };
     if (sansKbis) d.kbis = { st: "du", at: Date.now() };
     track("client", null, "envoyé");
@@ -2504,7 +2480,6 @@ async function sendDossier(d, interactive) {
   } finally { d._sending = false; await dSave(); renderDossiers(); }
 }
 async function sendPending() {
-  for (const d of dossiers) if (d.status === "brouillon" && d.cgvMail && d.cgvMail.st !== "ok") await sendCgv(d, false);
   for (const d of dossiers) if (d.status === "attente" || d.status === "erreur") await sendDossier(d, false);
   for (const d of dossiers) if (kbisOuvert(d) && d.kbis.st !== "du") await sendKbis(d, false);
   await syncComptes();
