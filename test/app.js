@@ -1726,7 +1726,7 @@ function encHome() {
     ${encDir ? "" : `<button type="button" class="linkbtn" id="eMailB" aria-expanded="${encMail}">${encMail ? "Masquer" : "Voir"} l'e-mail du matin</button>
       ${encMail ? `<div class="quote"><b>Encours : ${plur(encJournee().jour.length || 1, "client", "clients")} à voir aujourd'hui</b>Bonjour,
 
-Votre liste du jour est prête. Un appel suffit souvent : notez la réponse du client dans l'app, et il sort de votre liste.</div><p class="hint">Du lundi au vendredi, seulement s'il y a un client à voir. Ni nom de client ni montant dans l'e-mail.</p>` : ""}`}`;
+Votre liste du jour est prête. Un appel suffit souvent : notez la réponse du client dans l'app, et il sort de votre liste.</div><p class="hint">Du lundi au vendredi, seulement s'il y a un client à voir. Ni nom de client ni montant dans l'e-mail. Cet envoi n'est pas encore programmé.</p>` : ""}`}`;
   $("eq").value = cherche; $("eq").oninput = encListe; encListe();
 }
 const encMin = t => t === "promesse" ? 0 : 1; // une suite se fait au plus tôt demain
@@ -1756,7 +1756,7 @@ function encFiche() {
     ${e.retard ? `<details class="more emg"><summary>Message à envoyer au client</summary><textarea class="lkta" id="eTxt" rows="11" aria-label="Message au client">${esc(encTexte(c))}</textarea><div class="eact">${!isDesktop() && navigator.share ? `<button type="button" data-ea="part">Envoyer par une autre appli</button>` : ""}<button type="button" data-ea="cop">Copier le texte</button></div><p class="hint" id="eCop" role="status"></p></details>` : ""}
     <h4>Historique</h4>${c.n.length ? `<ul class="nl">${c.n.map(x => `<li class="ehi"><b>${ENC_T[x.t][1]}${x.t === "promesse" ? " pour le " + encDate(x.pour) : ""}</b>${x.t !== "promesse" && x.act ? `<small><strong>${esc(x.act)}${x.pour ? " le " + encDate(x.pour) : ""}</strong></small>` : ""}<small>${encDate(x.le)}${x.par ? " · " + esc(x.par) : ""}${x.txt ? " · " + esc(x.txt) : ""}${x.ref && encSrv ? " · en attente d'enregistrement" : ""}</small></li>`).join("")}</ul>` : `<p class="hint ehint">Aucune réponse notée pour ce client.</p>`}`;
 }
-const encDraw = () => { if ($("encv").classList.contains("hidden")) return; $("eInfo").textContent = encSrv || !encRelie() ? "Balance du " + encDate(encD().date) + encD().date.replace(/^(\d{4}).*/, "/$1") : ""; if (encId !== null && encNomC()) encFiche(); else encHome(); };
+const encDraw = () => { if ($("encv").classList.contains("hidden")) return; $("eQuoi").textContent = encSrv ? (encSrv.reel ? ", avec de vrais clients : ne montrez pas cet écran." : " : clients et montants inventés.") : encRelie() ? "." : " : clients et montants inventés."; $("eInfo").textContent = encSrv || !encRelie() ? "Balance du " + encDate(encD().date) + encD().date.replace(/^(\d{4}).*/, "/$1") : ""; if (encId !== null && encNomC()) encFiche(); else encHome(); };
 const ENC_ERR = {
   "encours-prepare": "Le dossier privé des encours n'est pas encore créé : lancez « preparerEncours » dans le script de suivi.",
   "encours-acces": "Votre compte n'a pas accès à ces encours. La direction peut l'ajouter dans le Sheet « Encours – accès ».",
@@ -1770,8 +1770,8 @@ const ENC_ERR = {
 };
 function encSource() {
   if (encSrv) {
-    return `<div class="esrc"><small>Fichier d'essai trié par Google pour <b>${esc(encSrv.compte)}</b> : ${plur(encSrv.clients.length, "client reçu", "clients reçus")}, ${encSrv.role === "direction" ? "accès direction" : "vos clients seulement"}.</small><button type="button" class="linkbtn" id="eEx">Revenir à l'exemple</button></div>`; }
-  return `<div class="esrc"><button type="button" id="eLire" ${encEtape ? "disabled" : ""}>${encEtape || "Lire mes clients d'essai"}</button><small>Vérifie le tri par commercial et l'enregistrement des réponses avec votre compte Google.</small></div>${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}`;
+    return `<div class="esrc"><small>${encSrv.reel ? "Balance triée" : "Fichier d'essai trié"} par Google pour <b>${esc(encSrv.compte)}</b> : ${plur(encSrv.clients.length, "client reçu", "clients reçus")}, ${encSrv.role === "direction" ? "accès direction" : "vos clients seulement"}.</small><button type="button" class="linkbtn" id="eEx">Revenir à l'exemple</button></div>`; }
+  return `<div class="esrc"><button type="button" id="eLire" ${encEtape ? "disabled" : ""}>${encEtape || "Lire mes clients"}</button><small>Affiche les clients liés à votre compte Google, et eux seuls.</small></div>${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}`;
 }
 // Erreur du script ou de la connexion, en français simple
 function encPanne(e) {
@@ -1938,7 +1938,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.47";
+const APPV = "v2.48";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
