@@ -92,10 +92,17 @@ function loadGis() {
     document.head.appendChild(s);
   });
 }
+const jetonOk = () => !!token && tokenExp > Date.now() + 60000;
+const gisPret = () => !!(window.google && google.accounts && google.accounts.oauth2);
+// Le script Google est chargé d'avance : sur iPhone, la fenêtre de connexion ne s'ouvre que si elle est
+// demandée directement par le toucher, sans aucune attente entre les deux.
+const prepareJeton = () => { if (!jetonOk() && !gisPret() && navigator.onLine) loadGis().catch(() => {}); };
+// Google ne reconnaît plus la session : on l'oublie, le prochain essai redemande la connexion
+function jetonRefuse() { token = null; tokenExp = 0; try { SS.del("tok"); } catch (e) {} prepareJeton(); throw Object.assign(new Error("Votre connexion Google a expiré."), { connexion: true }); }
 async function getToken() {
   if (token && tokenExp > Date.now() + 60000) return token;
   if (!C.clientId) throw new Error("App non configurée : l'ID client Google manque dans config.js.");
-  await loadGis();
+  if (!gisPret()) await loadGis();
   return new Promise((ok, ko) => {
     const client = google.accounts.oauth2.initTokenClient({
       client_id: C.clientId, scope: SCOPE, hd: (C.invites || []).length ? undefined : C.domain, login_hint: ls.get("email") || undefined,
@@ -105,7 +112,7 @@ async function getToken() {
         try { SS.set("tok", JSON.stringify({ v: token, exp: tokenExp })); } catch (e) {}
         ok(token);
       },
-      error_callback: e => ko(new Error(e && e.type === "popup_closed" ? "Connexion annulée." : "Connexion impossible."))
+      error_callback: e => { const t = e && e.type; reportError("Connexion Google", t || "inconnue"); ko(Object.assign(new Error(t === "popup_closed" ? "Connexion annulée." : "La fenêtre de connexion Google ne s'est pas ouverte."), { connexion: true })); }
     });
     client.requestAccessToken({ prompt: ls.get("email") ? "" : undefined });
   });
@@ -205,6 +212,8 @@ async function sync() {
     if (tarifF) { try { await loadTarif(tarifF); ls.set("tarifState", ""); } catch (e) { reportError("Tarif", e); ls.set("tarifState", "T6 illisible (" + (e.message || "erreur") + ")."); } }
     else ls.set("tarifState", "T6 : aucun fichier « tarif » trouvé.");
     showStockBtn();
+    // CGV pour la création client, puis envoi des dossiers en attente
+    try { await loadCgv(all); } catch (e) { reportError("CGV", e); } sendPending();
     // Ce qui a changé
     const old = new Map(index.map(f => [f.id, f])), stored = new Set(await keys("files"));
     const todo = docs.filter(f => !stored.has(f.id) || !old.has(f.id) || old.get(f.id).md5 !== f.md5);
@@ -535,13 +544,16 @@ const trait = d => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" s
 const plur = (n, un, des) => n > 1 ? `${n} ${des}` : `${n} ${un}`;
 const MENUS = [
   { id: "catalogues", cls: "main", titre: "Catalogues", sous: () => plur(index.filter(shown).length, "document", "documents"), ouvre: () => goCat() },
+  { id: "news", titre: "Nouveautés", icone: trait('<path d="M12 34V21a12 12 0 0 1 24 0v13l4 4H8zM20 43h8"/>'),
+    pastille: () => newsUnseen(),
+    sous: () => { const n = newsDocs().length, r = retoursFor(false).length; return [n ? plur(n, "document", "documents") : "", r ? plur(r, "retour en stock", "retours en stock") : ""].filter(Boolean).join(", ") || "Rien de nouveau cette semaine"; }, ouvre: () => showNews() },
   { id: "stock", titre: "Stock & DDM", icone: trait('<path d="M6 15 24 6l18 9v19l-18 9-18-9zM6 15l18 9 18-9M24 24v19"/>'),
     sous: () => "Stock du " + new Date(stock.at).toLocaleDateString("fr-FR"), ouvre: () => openStock(), voir: () => !!stock },
   { id: "liens", titre: "Envoyer des liens", icone: trait('<path d="M43 5 21 27M43 5 29 43l-8-16-16-8z"/>'),
     sous: () => "Catalogues en ligne pour un client", ouvre: () => linksMenu(), voir: () => linkDocs().length > 0 },
-  { id: "news", titre: "Nouveautés", icone: trait('<path d="M12 34V21a12 12 0 0 1 24 0v13l4 4H8zM20 43h8"/>'),
-    pastille: () => newsUnseen(),
-    sous: () => { const n = newsDocs().length, r = retoursFor(false).length; return [n ? plur(n, "document", "documents") : "", r ? plur(r, "retour en stock", "retours en stock") : ""].filter(Boolean).join(", ") || "Rien de nouveau cette semaine"; }, ouvre: () => showNews() }
+  { id: "client", titre: "Création client (bêta)", icone: trait('<circle cx="19" cy="15" r="8"/><path d="M5 41c0-8 6-13 14-13 4 0 7 1 9 3M37 27v14M30 34h14"/>'),
+    pastille: () => kbisDus().length, pasLib: ["Kbis à ajouter", "Kbis à ajouter"],
+    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length, k = kbisDus().length; return [n ? plur(n, "dossier en cours", "dossiers en cours") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean).join(", ") || (dossiers.some(d => d.status === "envoye") ? "Nouveau dossier et dossiers envoyés" : "Remplir un dossier chez le client"); }, ouvre: () => startClient() }
 ];
 // Les couvertures du moment sur le menu Catalogues : la mise en avant, les catalogues, puis les books et les offres
 function etalHtml() {
@@ -1607,7 +1619,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.24";
+const APPV = "v2.40";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1669,7 +1681,7 @@ async function ruptSend(box, commentaire) {
   const [wh] = box.dataset.rk.split("|");
   const st = t => { let m = box.querySelector(".rmsg"); if (!m) { m = document.createElement("span"); m.className = "rmsg"; box.appendChild(m); } m.textContent = t; };
   if (!navigator.onLine) return st("Pas de réseau : réessayez dès que la tablette est connectée.");
-  box.querySelectorAll("button").forEach(b => b.disabled = true); st("Envoi…");
+  box.querySelectorAll("button").forEach(b => b.disabled = true); st("Envoi en cours…"); box.classList.add("part");
   try {
     await getToken();
     const j = await viaScript("rupture", { wh, code: box.dataset.code, des: box.dataset.des, commentaire, test: TEST });
@@ -1678,7 +1690,7 @@ async function ruptSend(box, commentaire) {
     track("rupture", null, box.dataset.des + " (" + box.dataset.code + ")" + (j.sent ? " signalée" : " +1"));
     const a = [box.dataset.code, box.dataset.des];
     box.outerHTML = ruptBox(a, wh).replace("</div>", `<span class="rmsg">${j.sent ? "Merci : le service achats " + esc((WH.find(w => w[0] === wh) || [])[1] || "") + " est prévenu." : j.deja ? "Déjà compté." : "Merci : votre demande est ajoutée, sans nouvel e-mail."}</span></div>`);
-  } catch (e) { box.querySelectorAll("button").forEach(b => b.disabled = false); st("Envoi impossible (" + (e.message || "erreur") + ")."); }
+  } catch (e) { box.classList.remove("part"); box.querySelectorAll("button").forEach(b => b.disabled = false); st("Envoi impossible. " + motifEnvoi(e.message)); }
 }
 document.addEventListener("click", e => {
   const b = e.target.closest(".rbox button"); if (!b) return;
@@ -1741,14 +1753,14 @@ function bugMenu() {
     const tx = $("bgTx").value.trim();
     if (!tx && !pics.length) return msg("Décrivez le problème ou ajoutez une capture.");
     if (!navigator.onLine) return msg("Pas de réseau : réessayez dès que la tablette est connectée.");
-    $("bgSend").disabled = true; msg("Envoi…");
+    $("bgSend").disabled = true; $("bgSend").innerHTML = `<i class="tourne" aria-hidden="true"></i>Envoi en cours`; msg("");
     try {
       await getToken();
       const j = await viaScript("signalement", { texte: tx, infos: bugContext(), images: pics });
       if (!j.sent) throw new Error("script de suivi à mettre à jour");
       track("signalement", null, tx.slice(0, 80));
       msg("Merci, votre signalement a bien été envoyé."); $("bgSend").textContent = "Envoyé ✓";
-    } catch (e) { $("bgSend").disabled = false; msg("Envoi impossible (" + (e.message || "erreur") + "). Réessayez plus tard."); }
+    } catch (e) { $("bgSend").disabled = false; $("bgSend").textContent = "Envoyer le signalement"; msg("Envoi impossible. " + motifEnvoi(e.message)); }
   };
 }
 $("bugBtn").onclick = () => { bugFrom = "accueil" + (cat !== "all" ? " › " + cat : "") + ($("q").value.trim() ? " › recherche « " + $("q").value.trim() + " »" : ""); bugMenu(); };
@@ -1780,7 +1792,7 @@ function askLogout() {
   $("mt").textContent = "Se déconnecter ?";
   $("mBody").innerHTML = `<p>Tous les catalogues et documents enregistrés sur cette tablette seront supprimés.</p>
     <p>Pour vous reconnecter, il faudra du réseau (Wi-Fi de préférence) et retélécharger l'ensemble des documents.</p>
-    ${off ? '<p><strong>Vous êtes actuellement sans réseau : vous ne pourrez pas vous reconnecter tout de suite.</strong></p>' : ""}
+    ${dossiersPerdus()}${off ? '<p><strong>Vous êtes actuellement sans réseau : vous ne pourrez pas vous reconnecter tout de suite.</strong></p>' : ""}
     <div class="mrow"><button id="noOut">Annuler</button><button class="danger" id="doOut">Se déconnecter</button></div>`;
   $("ok").classList.add("hidden");
   $("ov").classList.remove("hidden");
@@ -1829,15 +1841,835 @@ addEventListener("offline", () => { $("state").textContent = stateText(); });
 if (TEST) {
   document.title = "TEST – " + document.title;
   const b = document.createElement("div"); b.id = "testBand";
-  b.textContent = "VERSION DE TEST " + APPV + " · ne pas utiliser chez les clients";
+  b.textContent = "TEST " + APPV + " · pas chez les clients";
   b.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#d62828;color:#fff;font:700 13px/1.2 Montserrat,sans-serif;text-align:center;padding:5px 8px;pointer-events:none;opacity:.92";
   document.body.appendChild(b); document.body.style.paddingBottom = "28px";
 }
+/* ---------- Création client ----------
+   Le commercial remplit la fiche en 6 étapes, chez le client, même sans réseau. Tout est gardé dans la tablette
+   (IndexedDB, « meta/dossiers ») au fur et à mesure. À l'envoi, le script de suivi range le dossier dans un
+   dossier Drive privé, envoie le dossier complet à l'ADV et la fiche livraison à la logistique, puis la tablette
+   efface les pièces, photos et signature. Sans réseau, le dossier attend et part à la mise à jour suivante. */
+const CL = {
+  sites: ["Bordeaux", "Hautefort", "Montauban"], // le script envoie le dossier à l'adresse du site choisi
+  activites: ["Boulangerie", "Alimentation", "Tabac", "Station", "GMS", "Autres"],
+  jours: ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"],
+  horaires: ["7h-19h", "8h-20h", "7h-13h", "24h/24", "7h-13h / 15h-19h", "8h-12h / 14h-18h"], // les plus courants, à toucher puis à ajuster
+  creneaux: ["Comme les horaires d'ouverture", "Avant l'ouverture", "Le matin", "L'après-midi"],
+  consignes: ["Code / digicode", "Interphone", "Accès poids lourd difficile", "Stationnement difficile", "Livrer en réserve", "Chambre froide", "Reprise palettes"],
+  qualites: ["Gérant", "Responsable", "Directeur", "Associé"],
+  // Rappels affichés à l'étape 2 (non modifiables par le commercial). Délai : article 9.1 des CGV, à garder identique
+  reglement: ["Règlement par virement ou prélèvement", "LCR non acceptée", "Paiement à 30 jours à compter de la date d'émission de la facture",
+    "Acompte de 50 % par virement pour une première commande d'au moins 1 000 € TTC"],
+  steps: ["Client", "Adresses & règlement", "Horaires & livraison", "E-mails & site", "Récapitulatif", "Pièces & signature"]
+};
+let dossiers = [], dCur = null, dStep = 0, dRetour = false; // dRetour : une étape est corrigée depuis le récapitulatif
+const RECAP = 4, SIGNATURE = 5;
+const dSave = async () => { if (dCur) dCur.updated = Date.now(); await put("meta", "dossiers", dossiers); };
+const dNew = () => ({ id: "D" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), created: Date.now(), updated: Date.now(), status: "brouillon",
+  f: { activite: "", livIdem: true, facIdem: true, horaires: {}, creneaux: [CL.creneaux[0]], sansLiv: [], consignes: [], qualite: "Gérant" }, ph: {}, sig: "", gps: null });
+const statusLabel = d => envois.has(d.id) ? ["Envoi en cours…", "wait"] : ({ brouillon: ["À terminer", "draft"], attente: ["En attente d'envoi", "wait"], envoye: ["Envoyé", "ok"], erreur: ["Envoi à refaire", "err"] })[d.status] || ["", ""];
+
+// Petits outils de contrôle
+const digits = s => String(s || "").replace(/\D/g, "");
+function luhn(n) { let s = 0; for (let i = 0; i < n.length; i++) { let d = +n[n.length - 1 - i]; if (i % 2) { d *= 2; if (d > 9) d -= 9; } s += d; } return s % 10 === 0; }
+const siretOk = s => { const d = digits(s); return d.length === 14 && (luhn(d) || d.startsWith("356000000")); };
+/* Adresse de facturation électronique (réforme) : SIREN, SIREN_SIRET, SIREN_SIRET_CodeRoutage ou SIREN_Suffixe
+   (formats de l'annuaire officiel, portail Chorus Pro). Vide : le SIREN du client, tenu à jour tant que personne ne l'a changé. */
+const idFactureNet = s => { const v = String(s || "").replace(/\s/g, "").replace(/^0225:/, ""); return /^\d{14}$/.test(v) ? v.slice(0, 9) + "_" + v : v; };
+const idFactureOk = s => { const v = idFactureNet(s), t = v.match(/^\d{9}_(\d{14})(_|$)/); return /^\d{9}(_[^\s_]+){0,2}$/.test(v) && luhn(v.slice(0, 9)) && (!t || t[1].startsWith(v.slice(0, 9))); };
+function idFactureDefaut(f) {
+  const siren = siretOk(f.siret) ? digits(f.siret).slice(0, 9) : "";
+  if (siren && (!String(f.idFacture || "").trim() || f.idFacture === f._idAuto)) f.idFacture = f._idAuto = siren;
+}
+const tvaFrom = siren => { const n = +siren; return "FR" + String((12 + 3 * (n % 97)) % 97).padStart(2, "0") + siren; };
+function ibanOk(s) {
+  const v = String(s || "").replace(/\s/g, "").toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(v) || (v.startsWith("FR") && v.length !== 27)) return false;
+  const r = (v.slice(4) + v.slice(0, 4)).replace(/[A-Z]/g, c => c.charCodeAt(0) - 55);
+  let m = 0; for (const ch of r) m = (m * 10 + +ch) % 97; return m === 1;
+}
+const fmtIban = s => String(s || "").replace(/\s/g, "").toUpperCase().replace(/(.{4})/g, "$1 ").trim();
+const mailOk = s => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || "").trim());
+const telOk = s => digits(s).length >= 10;
+
+// Photo prise avec la tablette : réduite (1600 px) et compressée en JPEG pour l'envoi
+function readPhoto(file, max = 1600) {
+  return new Promise((ok, ko) => {
+    if (file.type === "application/pdf" || /\.pdf$/i.test(file.name || "")) {
+      if (file.size > 8e6) return ko(new Error("PDF trop lourd (8 Mo maximum)."));
+      const r = new FileReader(); r.onload = () => ok({ name: file.name, type: "application/pdf", data: String(r.result).replace(/^data:[^;,]*/, "data:application/pdf") }); r.onerror = () => ko(r.error); r.readAsDataURL(file); return;
+    }
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)), cv = document.createElement("canvas");
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url); ok({ name: (file.name || "photo").replace(/\.\w+$/, "") + ".jpg", type: "image/jpeg", data: cv.toDataURL("image/jpeg", 0.8) });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error("Image illisible.")); };
+    img.src = url;
+  });
+}
+
+/* Écran d'accueil : « Mes dossiers clients » */
+function renderDossiers() {
+  const box = $("dossiers"); if (!box) return;
+  renderHome();
+  renderKbis(); renderComptes();
+  // Les Kbis à ajouter restent en tête, même anciens : la limite de 12 ne doit jamais les cacher
+  const list = dossiers.slice().sort((a, b) => kbisOuvert(b) - kbisOuvert(a) || b.updated - a.updated).filter((d, i) => i < 12 || kbisOuvert(d));
+  box.classList.toggle("hidden", !list.length);
+  box.innerHTML = list.length ? `<h3>Mes dossiers clients</h3>` + list.map(d => {
+    const [lab, cls] = kbisOuvert(d) ? kbisLabel(d) : d.code ? ["Compte ouvert", "ok"] : statusLabel(d), nm = d.f.raison || d.f.enseigne || "Nouveau client";
+    return `<button class="dos" data-dos="${esc(d.id)}"><span><b>${esc(nm)}</b><small>${d.status === "brouillon" ? `Étape ${dEtape(d)} sur ${CL.steps.length} · ` : ""}${esc(d.f.ville || "")}${d.f.ville ? " · " : ""}${new Date(d.updated).toLocaleDateString("fr-FR")}${d.code ? " · code client " + esc(d.code) : ""}</small></span><em class="st ${cls}">${esc(lab)}</em></button>`;
+  }).join("") : "";
+}
+$("dossiers").onclick = e => {
+  const b = e.target.closest("[data-dos]"); if (!b) return;
+  const d = dossiers.find(x => x.id === b.dataset.dos); if (!d) return;
+  ouvreDossier(d);
+};
+function ouvreDossier(d) {
+  if (kbisOuvert(d)) return askKbis(d);
+  if (d.status === "envoye") return dossierEnvoye(d);
+  if (d.status === "attente" || d.status === "erreur") return askSend(d);
+  openClient(d);
+}
+
+/* Dossier déjà envoyé : qui a reçu quoi, et chaque e-mail peut repartir. L'app n'a plus les pièces : le script les reprend dans le Drive. */
+function dossierEnvoye(d) {
+  alert2(""); prepareJeton(); $("mt").textContent = kbisNom(d);
+  $("mBody").innerHTML = `<p>Dossier envoyé le ${new Date(d.sentAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}. Les pièces et la signature ont été effacées de la tablette.</p>${suiviHtml(d)}<div id="dRenv"></div>`;
+  renvoiListe(d, $("dRenv"));
+}
+const renvoyable = d => (d.envois || []).some(e => e.n); // e.n : le script a gardé de quoi renvoyer
+function renvoiListe(d, box, msg) {
+  box.innerHTML = (msg || "") + envoisHtml(d.envois, renvoyable(d)) + (renvoyable(d) ? "" : `<p class="hint">Ce dossier a été envoyé avant la fonction « Renvoyer » : ses e-mails ne peuvent pas repartir d'ici.</p>`);
+  if (msg) box.scrollIntoView({ block: "start" });
+  const cours = [...envois.keys()].find(k => k.startsWith("renvoi " + d.id + " ")); if (cours) return renvoiSuivre(d, box, envois.get(cours));
+  for (const b of box.querySelectorAll("[data-rv]")) b.onclick = () => {
+    const e = d.envois.find(x => x.n === b.dataset.rv), li = b.closest("li"), q = document.createElement("div"); if (!e) return;
+    for (const x of box.querySelectorAll(".rvq")) x.remove(); for (const x of box.querySelectorAll("[data-rv]")) x.hidden = x === b;
+    q.className = "rvq"; q.innerHTML = `<p>Un second e-mail partira${e.n === "client" ? " au client" : e.prevu ? " à " + esc(e.prevu) : ""}${TEST ? " (en test : à vous)" : ""}.</p><div class="mrow"><button type="button" class="primary" data-oui>Renvoyer</button><button type="button" data-non>Annuler</button></div>`;
+    li.append(q);
+    q.querySelector("[data-non]").onclick = () => renvoiListe(d, box);
+    // Rien avant sendRenvoi : la connexion Google doit partir de ce toucher (voir prepareJeton)
+    q.querySelector("[data-oui]").onclick = () => renvoiSuivre(d, box, sendRenvoi(d, e.n));
+  };
+}
+function renvoiSuivre(d, box, envoi) {
+  envoiVue(box, "Renvoi de l'e-mail"); const vue = box.firstElementChild;
+  envoi.then(err => { if (vue.isConnected) renvoiListe(d, box, err === "" ? "" : `<div class="rverr" role="alert">${err === "connexion" ? "<p>La connexion à Google n'a pas abouti. Réessayez.</p>" : motifHtml(err, "<b>L'e-mail n'est pas reparti.</b> ")}</div>`); });
+}
+function sendRenvoi(d, qui) { return enCours("renvoi " + d.id + " " + qui, () => renvoiEnvoi(d, qui)); }
+// Rend "" si l'e-mail est reparti, sinon la raison
+async function renvoiEnvoi(d, qui) {
+  if (!navigator.onLine) return "Pas de réseau pour l'instant";
+  try {
+    const tok = await getToken(), cle = crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random(); // même clé si le réseau coupe et que l'app réessaie : jamais deux e-mails
+    const j = await posteScript({ token: tok, action: "renvoi", id: d.id, qui, cle });
+    if (j && j.error === "auth") jetonRefuse();
+    if (!j || !j.ok) throw new Error(j && j.error ? j.error + (j.detail ? " : " + j.detail : "") : "réponse invalide");
+    if (!j.renvoi) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien envoyer
+    const neuf = (j.envois || []).find(e => e.n === qui);
+    d.envois = d.envois.map(e => { if (e.n !== qui) return e; const x = { ...(neuf || e), ok: true, erreur: "", re: Date.now() }; if (qui === "client") { delete x.a; delete x.prevu; } return x; }); // l'adresse du client n'est pas gardée
+    track("client", null, "renvoi " + qui);
+    await put("meta", "dossiers", dossiers);
+    return "";
+  } catch (e) { reportError("Renvoi client", e); return e.connexion ? "connexion" : e.message || "erreur"; }
+}
+function askSend(d) {
+  prepareJeton();
+  $("mt").textContent = d.f.raison || "Dossier client";
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
+  $("ok").textContent = "Fermer"; $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  const suivre = envoi => {
+    envoiVue($("mBody"), "Envoi du dossier"); const vue = $("mBody").firstElementChild;
+    envoi.then(() => { if (vue.isConnected) dessine(); oublierAdresse(d); }); // fenêtre fermée ou remplacée entre-temps : rien à afficher
+  };
+  const dessine = () => {
+    if (d.status === "envoye") { $("mBody").innerHTML = `<div class="done"><h3>✓ Dossier envoyé</h3>${envoisHtml(d.envois) || `<p>L'entrepôt et la livraison l'ont reçu${d.clientMail ? `, et le client reçoit par e-mail ${d.clientMail}` : ""}.</p>`}</div>`; return; }
+    $("mBody").innerHTML = (d.status === "erreur" ? d.errCo ? `<p>La connexion à Google est à refaire : elle sera demandée à l'envoi.</p>` : motifHtml(d.err) + partiels(d) : `<p>Ce dossier est complet. Il partira dès qu'il y a du réseau.</p>`)
+      + `<div class="mrow"><button class="primary" id="dSendNow">Envoyer maintenant</button><button id="dEdit">Modifier</button></div><p class="shmsg" id="dMsg" role="status"></p>`;
+    $("dSendNow").onclick = () => { if (!navigator.onLine) { $("dMsg").textContent = "Pas de réseau pour l'instant."; return; } suivre(sendDossier(d, true)); };
+    $("dEdit").onclick = () => { $("ok").onclick(); d.status = "brouillon"; dSave(); openClient(d); };
+  };
+  if (envois.has(d.id)) suivre(envois.get(d.id)); else dessine();
+}
+
+/* Envoi en cours : visible, et jamais deux fois. Un second toucher rejoint l'envoi déjà parti (envois), il n'en lance pas d'autre. */
+const envois = new Map(); // identifiant du dossier → promesse de l'envoi en cours
+function envoiVue(box, titre) {
+  box.innerHTML = `<div class="envoi" role="status"><h3>${titre} en cours</h3><div class="convoi" aria-hidden="true"><i></i></div><p>Gardez l'app ouverte, cela peut prendre une minute.</p></div>`;
+  const p = box.querySelector(".envoi p");
+  setTimeout(() => { if (p.isConnected) p.textContent = "Toujours en cours : les photos et les PDF sont lourds. Gardez l'app ouverte."; }, 20000);
+}
+// Qui a reçu quoi : compte rendu du script, e-mail par e-mail. Le client peut voir cet écran : rien d'interne ici.
+const envoisHtml = (l, renvoi) => !l || !l.length ? "" : `<ul class="recus">${l.map(e => `<li class="${e.ok ? "ok" : "ko"}"><b>${esc(e.qui)}</b><span>${esc(e.quoi)}</span>`
+  + (e.ok ? `<em>${e.re ? "Renvoyé le " + new Date(e.re).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "Envoyé"}${e.a ? (e.re ? ", à " : " à ") + esc(e.a) : ""}</em>${TEST && e.prevu ? `<small>Dans la vraie app : ${esc(e.prevu)}</small>` : ""}`
+    : `<em>Non envoyé${e.prevu ? " à " + esc(e.prevu) : ""}</em>${e.erreur ? `<small>${esc(/invalid|incorrect|non valide/i.test(e.erreur) ? "Adresse refusée." : "Google a refusé cet e-mail.")} Le dossier est bien créé : envoyez-lui le récapitulatif et les CGV vous-même.</small>` : ""}`) + (renvoi && e.n ? `<button type="button" data-rv="${esc(e.n)}">Renvoyer</button>` : "") + "</li>").join("")}</ul>`;
+// Raison d'un échec, en clair. Le texte technique reste disponible, replié.
+const MOTIFS = [
+  [/^autorisation|googleapis\.com\/auth|pas autorisé à appeler|permission to call/i, "Le script LIDIS n'a pas encore le droit de ranger le dossier dans le Drive. Prévenez le responsable de l'app, puis renvoyez le dossier."],
+  [/load failed|failed to fetch|networkerror|network connection|abort|timed? ?out|délai/i, "La connexion a été coupée pendant l'envoi. Réessayez."],
+  [/lock|verrou/i, "Le serveur est occupé. Réessayez dans une minute."],
+  [/à mettre à jour|action inconnue/i, "Le script LIDIS doit d'abord être mis à jour. Prévenez le responsable de l'app."],
+  [/^trop de /i, "Le nombre d'envois du jour est atteint. Réessayez demain."],
+];
+function motifEnvoi(err) {
+  const t = String(err || ""), m = MOTIFS.find(x => x[0].test(t));
+  if (m) return m[1];
+  return t && t.length < 90 && !/https?:|exception|error|json|token/i.test(t) ? t.replace(/\.$/, "") + "." : "Le serveur n'a pas pu enregistrer l'envoi. Réessayez dans quelques minutes.";
+}
+const motifHtml = (err, titre = "<b>L'envoi n'a pas abouti.</b> ") => { const m = motifEnvoi(err), t = String(err || ""); return `<p>${titre}${esc(m)}</p>${t && t.replace(/\.$/, "") !== m.replace(/\.$/, "") ? `<details class="tech"><summary>Détail technique</summary><p>${esc(t)}</p></details>` : ""}`; };
+// Envoi interrompu : ce qui est déjà parti ne repartira pas
+const partiels = d => (d.envois || []).some(e => e.ok) ? `<p>Une partie des e-mails est déjà partie. Le prochain envoi ne fera que le reste.</p>${envoisHtml(d.envois)}` : "";
+// Envoi au script. Réseau coupé en route (l'iPhone dit « Load failed ») : un second essai, sans risque de doublon car le script reconnaît l'identifiant.
+async function posteScript(corps) {
+  for (let essai = 1; ; essai++) {
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 240000);
+    try {
+      const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(corps), signal: stop.signal });
+      return await r.json();
+    } catch (e) {
+      if (essai > 1 || !(e instanceof TypeError) || !navigator.onLine) throw e;
+      await new Promise(ok => setTimeout(ok, 2000));
+    } finally { clearTimeout(t); }
+  }
+}
+
+/* Suite donnée au dossier : code client saisi par l'ADV (page compte.html, ouverte depuis son e-mail) et résultat de la
+   vérification de l'entreprise au BODACC, faite par le script à la réception. Celle-ci n'apparaît que dans la fenêtre du
+   dossier, jamais sur l'accueil ni à la fin de la saisie : le client peut regarder l'écran. */
+const suiviHtml = d => `${d.status === "envoye" ? `<p><b>${d.code ? "Compte ouvert, code client " + esc(d.code) : "Compte pas encore ouvert par l'ADV"}</b></p>` : ""}
+  ${d.sante ? `<p class="sante${/^⚠/.test(d.sante) ? " al" : ""}">${esc(d.sante)}</p>` : ""}`;
+function renderComptes() {
+  const box = $("cptRap"), l = dossiers.filter(d => d.code && !d.codeVu);
+  box.classList.toggle("hidden", !l.length);
+  box.innerHTML = l.length ? `<p>${l.map(d => `<b>Compte ouvert : ${esc(kbisNom(d))}</b><small>Code client ${esc(d.code)}, vous pouvez passer commande</small>`).join("")}</p><div><button type="button" id="cptVu">Vu</button></div>` : "";
+  if (l.length) $("cptVu").onclick = async () => { for (const d of l) d.codeVu = true; await put("meta", "dossiers", dossiers); renderDossiers(); };
+}
+async function syncComptes() {
+  const l = dossiers.filter(d => d.status === "envoye" && (!d.code || Date.now() - d.sentAt < 60 * DAY)).slice(-100); // un code récent peut encore être corrigé
+  if (!l.length || !navigator.onLine || !token || tokenExp < Date.now() + 60000) return;
+  try {
+    const j = await viaScript("comptes", { ids: l.map(d => d.id) }), c = j.comptes || {}; let n = 0; // ancien script : pas de « comptes »
+    for (const d of l) if (c[d.id] && c[d.id] !== d.code) { d.code = c[d.id]; d.codeVu = false; n++; }
+    if (n) { await put("meta", "dossiers", dossiers); renderDossiers(); }
+  } catch (e) { reportError("Comptes ouverts", e); }
+}
+
+/* Kbis ajouté après coup : le dossier part sans attendre, puis l'app le réclame.
+   d.kbis = { st, at, pause, err } ; st : « du » (à ajouter), « attente » (photo prise, pas encore partie), « erreur », « ok ».
+   Rappels : pastille et liste tout de suite, bandeau sur l'accueil dès le lendemain ; « Plus tard » le masque 2 jours. */
+const KBIS_DEBUT = 1, KBIS_PAUSE = 2;
+const kbisOuvert = d => d.status === "envoye" && !!d.kbis && d.kbis.st !== "ok";
+const kbisDus = () => dossiers.filter(d => kbisOuvert(d) && d.kbis.st === "du").sort((a, b) => a.sentAt - b.sentAt);
+const kbisLabel = d => ({ du: ["Kbis à ajouter", "due"], attente: ["Kbis en attente d'envoi", "wait"], erreur: ["Kbis à renvoyer", "err"] })[d.kbis.st];
+const kbisNom = d => d.f.raison || "Dossier client";
+function renderKbis() {
+  const box = $("kbisRap"), now = Date.now();
+  const l = kbisDus().filter(d => now - d.sentAt > KBIS_DEBUT * DAY && now > (d.kbis.pause || 0));
+  box.classList.toggle("hidden", !l.length);
+  if (!l.length) { box.innerHTML = ""; return; }
+  const j = Math.floor((now - l[0].sentAt) / DAY);
+  box.innerHTML = `<p><b>${l.length > 1 ? l.length + " Kbis à ajouter" : "Kbis à ajouter : " + esc(kbisNom(l[0]))}</b><small>${l.length > 1 ? "Le plus ancien : " + esc(kbisNom(l[0])) + ", dossier" : "Dossier"} envoyé il y a ${plur(j, "jour", "jours")}</small></p>
+    <div><button type="button" class="primary" data-kr="add">Ajouter</button><button type="button" data-kr="later">Plus tard</button></div>`;
+  box.onclick = async e => {
+    const b = e.target.closest("[data-kr]"); if (!b) return;
+    if (b.dataset.kr === "add") { if (l.length === 1) askKbis(l[0]); else $("dossiers").scrollIntoView({ behavior: "smooth", block: "start" }); return; }
+    for (const d of l) d.kbis.pause = Date.now() + KBIS_PAUSE * DAY;
+    await put("meta", "dossiers", dossiers); renderDossiers();
+  };
+}
+function kbisMail(d) {
+  const t = "Bonjour,\n\nPour finaliser l'ouverture de votre compte LIDIS" + (d.f.raison ? " (" + d.f.raison + ")" : "") + ", il nous manque votre extrait Kbis de moins de 3 mois.\n\n"
+    + "Pouvez-vous me l'envoyer en réponse à ce message ? Une photo lisible ou un PDF suffit.\n\nMerci d'avance,";
+  location.href = "mailto:" + encodeURIComponent(d.f.email || "").replace(/%40/g, "@") + "?subject=" + encodeURIComponent("Votre Kbis pour l'ouverture de votre compte LIDIS") + "&body=" + encodeURIComponent(t);
+}
+function askKbis(d) {
+  const p = d.ph && d.ph.kbis, close = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
+  $("mt").textContent = "Kbis : " + kbisNom(d);
+  $("mBody").innerHTML = `<p>Dossier envoyé le ${new Date(d.sentAt).toLocaleDateString("fr-FR")} sans Kbis. ${p ? "Le Kbis est dans la tablette, il reste à l'envoyer." : "Ajoutez-le ici : il rejoint le dossier et part à l'ADV."}</p>
+    ${suiviHtml(d)}
+    ${d.kbis.err && d.kbis.st === "erreur" ? motifHtml(d.kbis.err) : ""}
+    <div class="ph"><div class="phl"><b>Kbis de moins de 3 mois</b><small>${p ? "✓ " + (p.type === "application/pdf" ? esc(p.name) : "photo enregistrée") : "Pas encore fourni"}</small></div>
+      ${p && p.type !== "application/pdf" ? `<img src="${p.data}" alt="">` : ""}
+      <label class="phb${p ? " alt" : ""}"><input type="file" accept="image/*,application/pdf" id="kFile" hidden>${p ? "Reprendre" : "Photo ou fichier"}</label></div>
+    ${p ? `<button type="button" class="primary wide" id="kSend">Envoyer le Kbis à l'ADV</button>` : `<button type="button" class="wide" id="kMail">Demander le Kbis au client par e-mail</button>
+      <button type="button" class="linkbtn" id="kDone">L'ADV l'a déjà reçu : ne plus me le rappeler</button>`}
+    <p class="shmsg" id="kMsg" role="status"></p><h3 class="shh">E-mails déjà envoyés</h3><div id="dRenv"></div>`;
+  renvoiListe(d, $("dRenv"));
+  $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
+  $("ok").textContent = "Fermer"; $("ok").onclick = close;
+  $("kFile").onchange = async e => {
+    const file = e.target.files && e.target.files[0]; if (!file) return;
+    try { const ph = await readPhoto(file); d.ph = { ...d.ph, kbis: ph }; Object.assign(d.kbis, { st: "attente", err: "" }); await put("meta", "dossiers", dossiers); renderDossiers(); askKbis(d); }
+    catch (err) { $("kMsg").textContent = err.message || "Photo impossible."; }
+  };
+  const suivre = envoi => {
+    envoiVue($("mBody"), "Envoi du Kbis"); const vue = $("mBody").firstElementChild;
+    envoi.then(ok => {
+      if (!vue.isConnected) return; // fenêtre fermée entre-temps
+      if (ok) { $("mBody").innerHTML = `<div class="done"><h3>✓ Kbis envoyé à l'ADV</h3><p>Il est rangé dans le dossier du client et effacé de la tablette.</p></div>`; return; }
+      askKbis(d); if (d.kbis.st === "attente") $("kMsg").textContent = "Le Kbis partira à la prochaine mise à jour avec du réseau.";
+    });
+  };
+  if (envois.has("kbis " + d.id)) suivre(envois.get("kbis " + d.id));
+  else if (p) $("kSend").onclick = () => suivre(sendKbis(d, true));
+  else {
+    $("kMail").onclick = () => { kbisMail(d); $("kMsg").textContent = "Votre messagerie s'ouvre avec le message prêt" + (d.f.email ? "." : " : ajoutez l'adresse du client."); };
+    $("kDone").onclick = async () => { kbisFini(d); await put("meta", "dossiers", dossiers); renderDossiers(); close(); };
+  }
+}
+// Kbis reçu : plus rien à garder que le résumé
+function kbisFini(d) { d.kbis = { st: "ok", at: Date.now() }; d.ph = {}; delete d.f.email; }
+function sendKbis(d, interactive) { return enCours("kbis " + d.id, () => kbisEnvoi(d, interactive)); }
+// Lance l'envoi, ou rend celui qui est déjà en cours. Rien d'asynchrone avant : la connexion Google doit partir du toucher.
+function enCours(cle, lance) {
+  if (!envois.has(cle)) { const p = lance().finally(() => { envois.delete(cle); renderDossiers(); }); envois.set(cle, p); renderDossiers(); }
+  return envois.get(cle);
+}
+async function kbisEnvoi(d, interactive) {
+  if (!d.ph || !d.ph.kbis) return false;
+  if (!navigator.onLine) { d.kbis.st = "attente"; await put("meta", "dossiers", dossiers); renderDossiers(); return false; }
+  try {
+    const tok = interactive ? await getToken() : (token && tokenExp > Date.now() + 60000 ? token : null);
+    if (!tok) { d.kbis.st = "attente"; return false; }
+    const envoye = d.ph.kbis;
+    const j = await posteScript({ token: tok, action: "kbis", id: d.id, piece: envoye });
+    if (j && j.error === "auth") jetonRefuse();
+    if (!j || !j.ok) throw new Error(j && j.error ? j.error + (j.detail ? " : " + j.detail : "") : "réponse invalide");
+    if (!j.kbis) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
+    if (d.ph.kbis !== envoye) { d.kbis.st = "attente"; return false; } // photo reprise pendant l'envoi
+    kbisFini(d); track("client", null, "Kbis ajouté");
+    return true;
+  } catch (e) {
+    Object.assign(d.kbis, { st: "erreur", err: e.message || "erreur" }); reportError("Kbis client", e);
+    return false;
+  } finally { await put("meta", "dossiers", dossiers); renderDossiers(); }
+}
+// Avertissement avant déconnexion : tout ce qui n'est pas parti serait effacé
+function dossiersPerdus() {
+  const n = dossiers.filter(d => d.status !== "envoye").length, k = dossiers.filter(kbisOuvert).length;
+  const l = [n ? plur(n, "dossier client pas encore envoyé", "dossiers clients pas encore envoyés") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean);
+  return l.length ? `<p><strong>Vous avez ${l.join(" et ")} : ils seront effacés aussi. Terminez-les avant de vous déconnecter.</strong></p>` : "";
+}
+
+/* Formulaire en 6 étapes */
+function openClient(d) {
+  dCur = d || dNew(); if (!d) dossiers.push(dCur);
+  dStep = Math.min(dCur.step || 0, SIGNATURE); dRetour = false; $("cNext").onclick = nextHandler;
+  $("clientv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ c: 1 }, ""); prepareJeton();
+  drawStep(); track("client", null, d ? "reprise" : "nouveau");
+}
+// Quelque chose a-t-il été saisi ? (sinon, quitter ne laisse pas de brouillon vide)
+function dSaisi(d) {
+  const net = f => JSON.stringify(Object.keys(f).filter(k => k[0] !== "_" && k !== "plages" && f[k] !== "").sort().map(k => [k, f[k]]));
+  return !!d.sig || !!d.gps || Object.keys(d.ph).length > 0 || net(d.f) !== net(dNew().f);
+}
+async function closeClient() {
+  if ($("clientv").contains(document.activeElement)) document.activeElement.blur(); // le champ en cours est validé avant de quitter
+  $("clientv").classList.add("hidden"); document.body.style.overflow = "";
+  const d = dCur, brouillon = d && d.status === "brouillon" && dossiers.includes(d), garde = brouillon && dSaisi(d);
+  if (d) clearTimeout(d._t);
+  if (brouillon && !garde) dossiers = dossiers.filter(x => x !== d);
+  if (garde) d.updated = Date.now();
+  dCur = null; renderDossiers();
+  try { await dSave(); if (garde) dDire(`<b>Dossier enregistré${d.f.raison ? " : " + esc(d.f.raison) : ""}</b><small>Pour le reprendre à l'étape ${dEtape(d)}, touchez « Création client ».</small>`); }
+  catch (e) { reportError("Brouillon client", e); if (garde) dDire(`<b>Le dossier n'a pas pu être enregistré</b><small>Il reste ouvert tant que l'app n'est pas fermée. Libérez de la place sur l'appareil, puis rouvrez-le et quittez à nouveau.</small>`); }
+}
+const dEtape = d => Math.min(d.step || 0, SIGNATURE) + 1;
+let dDireT; function dDire(html) { const b = $("cDit"); b.innerHTML = html; b.classList.remove("hidden"); clearTimeout(dDireT); dDireT = setTimeout(() => b.classList.add("hidden"), 7000); }
+// « Création client » : les dossiers à terminer d'abord, puis ceux déjà envoyés, pour vérifier ou renvoyer
+function startClient() {
+  const recent = (a, b) => b.updated - a.updated, l = dossiers.filter(d => d.status !== "envoye").sort(recent), faits = dossiers.filter(d => d.status === "envoye").sort((a, b) => b.sentAt - a.sentAt), br = d => d.status === "brouillon";
+  $("cDit").classList.add("hidden");
+  if (!l.length && !faits.length) return openClient(null);
+  prepareJeton(); $("mt").textContent = "Création client";
+  const ligne = (d, detail, cls, lab) => `<button type="button" class="dos" data-rep="${esc(d.id)}"><span><b>${esc(d.f.raison || d.f.enseigne || "Nouveau client")}</b><small>${esc(detail)}</small></span><em class="st ${cls}">${esc(lab)}</em></button>`;
+  const envoye = d => { const [lab, cls] = kbisOuvert(d) ? kbisLabel(d) : d.code ? ["Compte ouvert", "ok"] : statusLabel(d); return ligne(d, "Envoyé le " + new Date(d.sentAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }), cls, lab); };
+  $("mBody").innerHTML = `<button type="button" class="primary wide" id="dNeuf" style="margin-top:14px">Nouveau client</button>
+    ${l.length ? `<h3 class="shh">À terminer</h3><div class="dossiers">${l.map(d => ligne(d, br(d) ? `Étape ${dEtape(d)} sur ${CL.steps.length} : ${CL.steps[dEtape(d) - 1]}` : statusLabel(d)[0], br(d) ? "draft" : statusLabel(d)[1], br(d) ? "Reprendre" : "Ouvrir")).join("")}</div>` : ""}
+    ${faits.length ? `<h3 class="shh">Envoyés</h3><div class="dossiers">${faits.slice(0, 50).map(envoye).join("")}</div>` : ""}`;
+  const close = () => { $("ov").classList.add("hidden"); $("ok").classList.remove("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; };
+  $("ok").classList.add("hidden"); $("ok").onclick = close; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); // la croix suffit pour fermer
+  $("dNeuf").onclick = () => { close(); openClient(null); };
+  for (const b of $("mBody").querySelectorAll("[data-rep]")) b.onclick = () => { close(); const d = dossiers.find(d => d.id === b.dataset.rep); if (d) ouvreDossier(d); };
+}
+$("cClose").onclick = () => history.back();
+addEventListener("popstate", () => { if (!$("cgvv").classList.contains("hidden")) return fermerCgv(); if (!$("clientv").classList.contains("hidden")) closeClient(); });
+
+const F = () => dCur.f;
+const inp = (k, label, o = {}) => `<label class="fl${o.half ? " half" : ""}${o.cl ? " " + o.cl : ""}"${o.req ? " data-req" : ""}><span>${label}${o.req ? " *" : ""}</span><input data-k="${k}" value="${esc(F()[k] || "")}" ${o.type ? `type="${o.type}"` : ""} ${o.im ? `inputmode="${o.im}"` : ""} placeholder="${esc(o.ph || " ")}" autocomplete="off"></label>`;
+const chips = (k, opts, multi) => `<div class="cchips${opts.length < 4 ? " seg" : ""}" data-ck="${k}" data-multi="${multi ? 1 : 0}">${opts.map(o => `<button type="button" data-v="${esc(o)}" aria-pressed="${multi ? (F()[k] || []).includes(o) : F()[k] === o}">${esc(o)}</button>`).join("")}</div>`;
+const tog = (k, label) => `<label class="tog"><input type="checkbox" data-k="${k}" ${F()[k] ? "checked" : ""}><span>${label}</span></label>`;
+// Une rubrique : son titre et son explication, puis ce qu'il y a à remplir (côte à côte sur tablette)
+const sec = (titre, aide, contenu) => `<section class="sec"><header><h4>${titre}</h4>${aide ? `<p class="hint">${aide}</p>` : ""}</header><div>${contenu}</div></section>`;
+const champs = h => `<div class="champs">${h}</div>`; // champs collés les uns aux autres, comme sur une fiche papier
+const photo = (k, label, req, pdf) => {
+  const p = dCur.ph[k];
+  return `<div class="ph${p ? " ok" : ""}"${req ? ` data-need="${k}"` : ""}>${p && p.type !== "application/pdf" ? `<img src="${p.data}" alt="">` : ""}<div class="phl"><b>${label}${req ? " *" : ""}</b><small>${!p ? "Pas encore fournie" : p.type === "application/pdf" ? "✓ " + esc(p.name) : "✓ Photo enregistrée"}</small></div>
+    ${p ? `<button type="button" class="phx linkbtn" data-phx="${k}">Retirer</button>` : ""}
+    <div class="phs"><label class="phb${p ? " alt" : ""}"><input type="file" accept="image/*" capture="environment" data-ph="${k}" hidden>${p && p.type !== "application/pdf" ? "Reprendre" : "Prendre en photo"}</label>
+    <label class="phb alt"><input type="file" accept="image/*${pdf ? ",application/pdf" : ""}" data-ph="${k}" data-src="fichier" hidden>${pdf ? "Choisir un fichier" : "Choisir une photo"}</label></div></div>`;
+};
+const cpVille = p => inp(p ? p + "Cp" : "cp", "Code postal", { req: 1, im: "numeric", cl: "cp" }) + inp(p ? p + "Ville" : "ville", "Ville", { req: 1, cl: "ville" });
+const adr = p => inp(p + "Adresse", "Adresse", { req: 1 }) + cpVille(p);
+
+/* Horaires d'ouverture et de livraison, en quelques touches. « plages » = groupes de jours aux mêmes horaires :
+   [{ j: ["Lundi", …], h: "7h-13h / 15h-19h" }]. Un jour n'est que dans un groupe ; dans aucun, il est fermé.
+   Le script de suivi reçoit toujours f.horaires, un texte par jour ouvert. */
+const hFmt = m => { const t = m > 1440 ? m - 1440 : m; return Math.floor(t / 60) + "h" + (t % 60 ? String(t % 60).padStart(2, "0") : ""); }; // au-delà de 24 h : le lendemain
+const hTxt = t => t.map(hFmt).reduce((a, x, i) => a + (i ? (i % 2 ? "-" : " / ") : "") + x, "");
+function hParse(s) { // « 7h-13h / 15h30-19h » => minutes, ou null si ce n'est pas une suite d'heures
+  const t = [];
+  for (const p of String(s || "").replace(/\s/g, "").replace(/–/g, "-").split("/")) {
+    const m = /^(\d{1,2})[h:](\d{2})?-(\d{1,2})[h:](\d{2})?$/i.exec(p); if (!m) return null;
+    t.push(m[1] * 60 + +(m[2] || 0), m[3] * 60 + +(m[4] || 0));
+  }
+  if (t.length > 4) return null;
+  for (let i = 1; i < t.length; i++) if (t[i] <= t[i - 1]) t[i] += 1440;
+  return t.every((x, i) => x <= H_MAX && (!i || x > t[i - 1])) ? t : null;
+}
+const H_MAX = 28 * 60; // fermeture à 4 h du matin au plus tard
+function horPlages(f) {
+  if (f.plages) return f.plages;
+  const g = []; // brouillon commencé avec l'ancienne saisie, un texte par jour
+  for (const j of CL.jours) { const h = String((f.horaires || {})[j] || "").trim(); if (!h || /^ferm/i.test(h)) continue; const x = g.find(p => p.h === h); x ? x.j.push(j) : g.push({ j: [j], h }); }
+  if (f._sansLivMain === undefined) f._sansLivMain = !!(f.sansLiv || []).length;
+  return f.plages = g.length ? g : [{ j: CL.jours.slice(0, 6), h: "" }];
+}
+const horManque = f => { const p = horPlages(f).filter(p => p.j.length); return p.some(x => x.h) ? p.filter(x => !x.h).flatMap(x => x.j) : []; }; // jours cochés sans heures
+function horSync(f) {
+  const h = {};
+  for (const j of CL.jours) { const p = horPlages(f).find(p => p.h && p.j.includes(j)); if (p) h[j] = p.h; }
+  f.horaires = h;
+  // Jours sans livraison : les jours de fermeture, tant que le commercial n'y a pas touché
+  if (!f._sansLivMain) f.sansLiv = Object.keys(h).length ? CL.jours.slice(0, 6).filter(j => !h[j] && !horManque(f).includes(j)) : [];
+}
+// « Lundi au samedi : 7h-19h ; Dimanche : fermé »
+function horTexte(f) {
+  const h = f.horaires || {}, g = []; if (!CL.jours.some(j => h[j])) return "";
+  for (const j of CL.jours) { const v = h[j] || "fermé", d = g[g.length - 1]; d && d.v === v ? d.b = j : g.push({ a: j, b: j, v }); }
+  return g.map(x => (x.a === x.b ? x.a : x.a + (CL.jours.indexOf(x.b) - CL.jours.indexOf(x.a) === 1 ? " et " : " au ") + x.b.toLowerCase()) + " : " + x.v).join(" ; ");
+}
+// Réglage fin : − et + d'une demi-heure, ou l'heure elle-même (au quart d'heure)
+function horHeures(k, txt) {
+  const t = hParse(txt); if (!t) return "";
+  const heure = (m, i) => { const nom = (i % 2 ? "Fin" : "Début") + (t.length > 2 ? i < 2 ? " du matin" : " de l'après-midi" : ""), o = []; for (let x = 0; x <= (i ? H_MAX : 1425); x += 15) o.push(x); if (!o.includes(m)) o.push(m);
+    return `<span class="hs"><button type="button" data-hc="m|${k}|${i}|-30" aria-label="${nom} : plus tôt">−</button><select data-hc="s|${k}|${i}" aria-label="${nom}">${o.sort((a, b) => a - b).map(x => `<option value="${x}"${x === m ? " selected" : ""}>${hFmt(x)}</option>`).join("")}</select><button type="button" data-hc="m|${k}|${i}|30" aria-label="${nom} : plus tard">+</button></span>`; };
+  const ligne = i => `<div class="hl">${heure(t[i], i)}<span>à</span>${heure(t[i + 1], i + 1)}</div>`;
+  return ligne(0) + (t.length > 2 ? ligne(2) : "")
+    + (t.length > 2 ? `<button type="button" class="linkbtn" data-hc="c|${k}">Retirer la coupure</button>` : t[0] < 780 && t[1] > 900 ? `<button type="button" class="linkbtn" data-hc="c|${k}">Ajouter une coupure</button>` : "");
+}
+function horHtml() {
+  const f = F(), ps = horPlages(f), bt = (hc, on, txt, lab) => `<button type="button" data-hc="${esc(hc)}" aria-pressed="${on}"${lab ? ` aria-label="${lab}"` : ""}>${esc(txt)}</button>`;
+  const jours = (act, on, l) => `<div class="hj">${l.map(j => bt(act + "|" + j, on(j), j.slice(0, 3), j)).join("")}</div>`;
+  const bloc = (p, i) => { const pre = !p.h || CL.horaires.includes(p.h) || hParse(p.h) ? CL.horaires : [p.h, ...CL.horaires];
+    return `<section class="hb">${i ? `<header><b>Jours différents</b><button type="button" class="linkbtn" data-hc="x|${i}">Retirer</button></header>` : ""}
+    ${jours("j|" + i, j => p.j.includes(j), CL.jours)}
+    <div class="cchips hp">${pre.map(h => bt("p|" + i + "|" + h, p.h === h, h)).join("")}</div>${horHeures(i, p.h)}</section>`; };
+  const c = f.creneaux || [], precis = c.find(hParse), libres = c.filter(v => v !== precis && !CL.creneaux.includes(v)); // libres : créneaux d'un ancien brouillon
+  const res = horTexte(f);
+  return sec("Horaires d'ouverture", "Cochez les jours, touchez les horaires les plus proches, puis ajustez si besoin.", ps.map(bloc).join("")
+      + (res ? `<p class="hres" role="status">${esc(res).replace(/ ; /g, "<br>")}</p>` : "")
+      + (ps.some(p => p.h) ? `<button type="button" class="wide" data-hc="a">+ Certains jours sont différents</button>` : ""))
+    + sec("Quand livrer ? *", "Plusieurs choix possibles.", `<div class="cchips">${[...libres, ...CL.creneaux].map(v => bt("l|" + v, c.includes(v), v)).join("")}${bt("l|precis", !!precis, "Heures précises")}</div>${precis ? horHeures("L", precis) : ""}`)
+    + sec("Jours sans livraison", !f._sansLivMain && (f.sansLiv || []).length ? "Remplis d'après les jours de fermeture." : "", jours("n", j => (f.sansLiv || []).includes(j), CL.jours.slice(0, 6)));
+}
+function horAction(hc, val) {
+  const f = F(), ps = horPlages(f), [a, k, x, y] = hc.split("|"), p = ps[k];
+  const lire = () => hParse(k === "L" ? f.creneaux.find(hParse) : p.h), ecrire = t => { if (k === "L") f.creneaux[f.creneaux.findIndex(v => hParse(v))] = hTxt(t); else p.h = hTxt(t); };
+  if (a === "j") { const on = p.j.includes(x); for (const q of ps) q.j = q.j.filter(j => j !== x); if (!on) p.j.push(x); }
+  else if (a === "p") p.h = x;
+  else if (a === "a") ps.push({ j: [], h: "" });
+  else if (a === "x") { ps[0].j.push(...p.j); ps.splice(k, 1); }
+  else if (a === "c") { const t = lire(); ecrire(t.length > 2 ? [t[0], t[3]] : [t[0], 780, 900, t[1]]); }
+  else if (a === "m" || a === "s") {
+    // Les autres heures sont poussées si besoin : l'ordre reste toujours bon
+    const t = lire(), i = +x; t[i] = a === "s" ? +val : t[i] + +y;
+    for (let n = i + 1; n < t.length; n++) if (t[n] <= t[n - 1]) t[n] = t[n - 1] + 30;
+    for (let n = i - 1; n >= 0; n--) if (t[n] >= t[n + 1]) t[n] = t[n + 1] - 30;
+    if (t[0] >= 0 && t[0] < 1440 && t[t.length - 1] <= H_MAX && t[t.length - 1] - t[0] <= 1440) ecrire(t);
+  }
+  else if (a === "l") { // plusieurs choix ; « Comme les horaires d'ouverture » ne se combine qu'avec « Avant l'ouverture »
+    const [comme, avant] = CL.creneaux, l = f.creneaux || [], v = k === "precis" ? l.find(hParse) || "8h-12h" : k;
+    f.creneaux = l.includes(v) ? l.filter(q => q !== v) : [...l.filter(q => v === comme ? q === avant : q !== comme), v];
+    f.creneaux.sort((q, z) => (CL.creneaux.indexOf(q) + 1 || 9) - (CL.creneaux.indexOf(z) + 1 || 9));
+  }
+  else if (a === "n") { const s = new Set(f.sansLiv || []); s.has(k) ? s.delete(k) : s.add(k); f.sansLiv = CL.jours.filter(j => s.has(j)); f._sansLivMain = true; }
+  horSync(f); dSave();
+  $("cHor").innerHTML = horHtml();
+  const el = [...$("cHor").querySelectorAll("[data-hc]")].find(b => b.dataset.hc === hc); if (el) el.focus({ preventScroll: true });
+}
+
+// Une seule case : l'acceptation des CGV et leur envoi avec le récapitulatif, à l'adresse affichée
+const cgvTexte = () => `J'ai lu et j'accepte les conditions générales de vente. Elles me seront envoyées avec le récapitulatif${mailOk(F().email) ? ` à <b>${esc(F().email.trim())}</b>` : " par e-mail"}.`;
+
+function stepHtml(n) {
+  const f = F();
+  if (n === 0) return `<h3>Le client</h3>
+    ${sec("Entrepôt LIDIS du client *", "C'est lui qui reçoit le dossier et qui livre.", `<div class="entr">${chips("site", CL.sites)}</div>`)}
+    ${sec("Société", `<span id="cSiretMsg">Avec du réseau, le SIRET remplit la société, la TVA et l'adresse.</span>`, champs(`<div class="row">${inp("siret", "N° SIRET", { req: 1, im: "numeric", ph: "14 chiffres" })}<button type="button" id="cSiret" class="primary">Rechercher</button></div>
+      ${inp("raison", "Dénomination sociale", { req: 1 })}${inp("siren", "SIREN", { im: "numeric", half: 1 })}${inp("tva", "N° TVA", { half: 1 })}`))}
+    ${sec("Magasin", "", `<p class="lab">Activité *</p>` + chips("activite", CL.activites) + champs(inp("enseigne", "Enseigne" + (f.activite === "GMS" ? " (obligatoire pour une GMS)" : ""), { req: f.activite === "GMS" }) + inp("adresse", "Adresse du magasin", { req: 1 }) + cpVille("")))}
+    ${sec("Contact", "Le client recevra à cet e-mail le récapitulatif de son ouverture de compte et les CGV signées.", champs(inp("responsable", "Propriétaire ou responsable", { req: 1 }) + inp("telFixe", "Téléphone fixe", { type: "tel", half: 1 }) + inp("telPort", "Portable", { type: "tel", half: 1 }) + inp("email", "E-mail principal", { req: 1, type: "email" })))}`;
+  if (n === 1) return `<h3>Adresses et règlement</h3>
+    ${sec("Livraison et facturation", "", tog("livIdem", "Livrer à l'adresse du magasin") + (f.livIdem ? "" : champs(adr("liv")))
+      + tog("facIdem", "Facturer à l'adresse du magasin") + (f.facIdem ? "" : champs(inp("facSociete", "Nom de société (pour la facture)", { req: 1 }) + adr("fac"))))}
+    ${sec("Conditions de règlement", "À lire au client.", `<ul class="rules">${CL.reglement.map(r => `<li>${esc(r)}</li>`).join("")}</ul>${tog("reglOk", "Le client a pris connaissance de ces conditions *")}`)}
+    ${sec("Mode de règlement *", "", chips("mode", ["Virement", "Prélèvement"]))}
+    ${sec("RIB *", "", champs(inp("titulaire", "Titulaire du compte", { req: 1 }) + inp("iban", "IBAN", { req: 1, ph: "FR76 …" }) + inp("bic", "BIC", {}))
+      + `<p class="hint sous" id="cIbanMsg">${f.iban ? (ibanOk(f.iban) ? "✓ IBAN valide" : "IBAN incorrect : vérifiez la saisie.") : ""}</p>` + photo("rib", "RIB (photo ou PDF)", true, true))}`;
+  if (n === 2) return `<h3>Horaires et livraison</h3>
+    <div id="cHor">${horHtml()}</div>
+    ${sec("Pour le chauffeur", "Une fois devant la porte, enregistrez votre position : le chauffeur aura l'itinéraire jusqu'à elle.", photo("devanture", "Photo de la devanture", true) + photo("porte", "Photo de la porte de livraison (si différente)")
+      + `<button type="button" id="cGps" class="wide">Je suis à l'entrée de livraison</button><p class="hint sous" id="cGpsMsg">${dCur.gps ? `✓ Position enregistrée (précision ${Math.round(dCur.gps.acc)} m)` : ""}</p>`)}
+    ${sec("Consignes", "Plusieurs choix possibles.", chips("consignes", CL.consignes, true) + champs(`<label class="fl"><span>Commentaire</span><textarea data-k="commentaire" rows="2" placeholder="Code, accès, où déposer…">${esc(f.commentaire || "")}</textarea></label>`
+      + inp("recepNom", "Qui réceptionne", { half: 1 }) + inp("recepTel", "Son téléphone", { type: "tel", half: 1 })))}`;
+  if (n === 3) {
+    const mel = (k, label, o = {}) => `<div class="row">${inp(k, label, { ...o, type: "email" })}${mailOk(f.email) ? `<button type="button" class="same" data-same="${k}">E-mail principal</button>` : ""}</div>`;
+    return `<h3>E-mails et site</h3>${mailOk(f.email) ? `<p class="hint">Le bouton « E-mail principal » recopie <b>${esc(f.email)}</b>.</p>` : ""}
+    ${sec("Alertes produits et retraits (DGCCRF)", "Pour prévenir le client si un produit doit être retiré de la vente.", champs(mel("mailQualite", "E-mail qualité", { req: 1 }) + inp("nomCrise", "Responsable", { req: 1, half: 1 }) + inp("smsCrise", "Portable (SMS)", { req: 1, type: "tel", half: 1 })))}
+    ${sec("Bons de livraison par e-mail", "Un deuxième e-mail est possible, pour la comptabilité par exemple.", champs(mel("mailExploit", "E-mail", { req: 1 }) + mel("mailCompta", "Deuxième e-mail (facultatif)")))}
+    ${sec("Factures par facturation électronique (RFE)", `Le SIREN suffit. À compléter si le client a une adresse plus précise : SIREN_SIRET, SIREN_SIRET_code de routage ou SIREN_suffixe.${f.facIdem ? "" : ` <b>Les factures sont au nom de ${esc(f.facSociete || "une autre société")} : si son SIREN est différent, indiquez-le ici.</b>`}`, champs(inp("idFacture", "Adresse de facturation électronique")))}
+    ${sec("Catalogues et nouveautés", "", champs(mel("mailCata", "E-mail (facultatif)")))}
+    ${sec("Accès au e-commerce LIDIS *", "Le client souhaite-t-il commander sur le site ?", chips("ecommerce", ["Oui", "Non"]))}`;
+  }
+  if (n === RECAP) return recapHtml();
+  return `<h3>Pièces et signature</h3>
+    ${sec("Pièces", dCur.ph.kbis ? "" : "Pas de Kbis sous la main ? Envoyez le dossier sans : l'app vous rappellera de l'ajouter.", photo("kbis", "Kbis de moins de 3 mois", false, true) + photo("autre", "Autre pièce (facultatif)", false, true))}
+    ${sec("Conditions générales de vente", "", `<div class="cgv" id="cCgv"><p class="hint">Chargement des CGV…</p></div><button type="button" class="wide" id="cCgvLire" disabled>Lire en plein écran</button>
+      ${champs(inp("email", "E-mail du client", { req: 1, type: "email" }))}${tog("cgvOk", `<span id="cCgvTxt">${cgvTexte()}</span> *`)}`)}
+    ${sec("Signature du client *", "Une seule signature vaut pour la fiche de création et les CGV.", `${f._resigner && !dCur.sig ? '<p class="hint warn">La fiche a changé après la signature : le client doit signer à nouveau.</p>' : ""}
+      ${champs(inp("sigNom", "Nom du signataire", { req: 1 }))}<p class="lab">Qualité *</p>${chips("qualite", CL.qualites)}<div class="sigw"><canvas id="cSig"></canvas><button type="button" id="cSigX">Effacer</button></div>`)}`;
+}
+function missing(n) {
+  const f = F(), m = [], need = (c, t) => { if (!c) m.push(t); };
+  if (n === 0) {
+    need(CL.sites.includes(f.site), "entrepôt LIDIS du client");
+    need(siretOk(f.siret), "SIRET valide (14 chiffres)"); need(f.raison, "dénomination sociale"); need(f.adresse && f.cp && f.ville, "adresse complète");
+    need(f.responsable, "responsable"); need(f.activite, "activité"); need(f.activite !== "GMS" || f.enseigne, "enseigne"); need(mailOk(f.email), "e-mail principal valide");
+    need(telOk(f.telFixe) || telOk(f.telPort), "un téléphone");
+  } else if (n === 1) {
+    if (!f.livIdem) need(f.livAdresse && f.livCp && f.livVille, "adresse de livraison");
+    if (!f.facIdem) need(f.facSociete, "nom de société à facturer");
+    if (!f.facIdem) need(f.facAdresse && f.facCp && f.facVille, "adresse de facturation");
+    need(f.reglOk, "conditions de règlement acceptées"); need(f.mode, "mode de règlement"); need(f.titulaire, "titulaire du compte");
+    need(ibanOk(f.iban), "IBAN valide"); need(dCur.ph.rib, "RIB (photo ou fichier)");
+  } else if (n === 2) {
+    if (horManque(f).length) m.push("horaires d'ouverture (" + horManque(f).join(", ").toLowerCase() + ")");
+    need((f.creneaux || []).length, "moment de livraison"); need(dCur.ph.devanture, "photo de la devanture");
+  } else if (n === 3) {
+    need(mailOk(f.mailQualite), "e-mail qualité"); need(telOk(f.smsCrise), "portable SMS de crise"); need(f.nomCrise, "nom du responsable crise");
+    need(mailOk(f.mailExploit), "e-mail pour les bons de livraison");
+    need(idFactureOk(f.idFacture), "adresse de facturation électronique valide (SIREN à 9 chiffres, seul ou suivi de « _ » et d'un complément)");
+    for (const k of ["mailCompta", "mailCata"]) if (f[k] && !mailOk(f[k])) m.push("e-mail " + (k === "mailCompta" ? "bons de livraison (deuxième)" : "catalogues") + " valide");
+    need(f.ecommerce, "accès au e-commerce LIDIS (oui ou non)");
+  } else if (n === SIGNATURE) {
+    need(mailOk(f.email), "e-mail du client valide"); need(dCur.cgv && f.cgvOk, "acceptation des CGV"); need(f.sigNom, "nom du signataire"); need(f.qualite, "qualité du signataire"); need(dCur.sig, "signature");
+  }
+  return m;
+}
+// Ce que le client relit avant de signer, avec un retour direct à l'étape à corriger
+function recapHtml() {
+  const f = F(), adresse = (a, c, v) => [a, [c, v].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  const bloc = (n, titre, lignes) => `<section class="recap"><header><b>${titre}</b><button type="button" class="linkbtn" data-goto="${n}" aria-label="Modifier : ${titre}">Modifier</button></header>
+    <dl>${lignes.filter(l => l[1]).map(l => `<dt>${l[0]}</dt><dd>${esc(l[1])}</dd>`).join("")}</dl></section>`;
+  return `<h3>Récapitulatif</h3><p class="hint">À relire avec le client avant sa signature.</p>
+    ${bloc(0, "Client", [["Entrepôt LIDIS", f.site], ["Société", f.raison], ["Enseigne", f.enseigne], ["SIRET", f.siret], ["N° TVA", f.tva], ["Activité", f.activite], ["Adresse", adresse(f.adresse, f.cp, f.ville)],
+      ["Responsable", f.responsable], ["Téléphone", [f.telFixe, f.telPort].filter(Boolean).join(", ")], ["E-mail", f.email]])}
+    ${bloc(1, "Adresses et règlement", [["Livraison", f.livIdem ? "Adresse du magasin" : adresse(f.livAdresse, f.livCp, f.livVille)],
+      ["Facturation", f.facIdem ? "Adresse du magasin" : f.facSociete + ", " + adresse(f.facAdresse, f.facCp, f.facVille)],
+      ["Règlement", f.mode], ["Conditions", CL.reglement.join("\n")], ["Titulaire", f.titulaire], ["IBAN", fmtIban(f.iban)], ["BIC", f.bic]])}
+    ${bloc(2, "Horaires et livraison", [["Ouverture", horTexte(f).replace(/ ; /g, "\n") || "Non renseignée"], ["Moment de livraison", (f.creneaux || []).join(", ")], ["Pas de livraison", (f.sansLiv || []).join(", ")], ["Consignes", (f.consignes || []).join(", ")],
+      ["Commentaire", f.commentaire], ["Réception", [f.recepNom, f.recepTel].filter(Boolean).join(", ")], ["Position", dCur.gps ? "Enregistrée" : ""]])}
+    ${bloc(3, "E-mails et site", [["Alertes produits", f.mailQualite], ["SMS de crise", [f.nomCrise, f.smsCrise].filter(Boolean).join(", ")], ["Bons de livraison par e-mail", [f.mailExploit, f.mailCompta].filter(Boolean).join(", ")], ["Factures par RFE", f.idFacture],
+      ["Catalogues", f.mailCata], ["Accès au e-commerce", f.ecommerce]])}`;
+}
+// Une réponse modifiée après la signature : ce que le client a signé n'est plus la fiche, il doit signer à nouveau
+function ficheModifiee() { if (dStep < SIGNATURE && dCur.sig) { dCur.sig = ""; F()._resigner = true; } }
+function askDelete(d) {
+  $("mt").textContent = "Supprimer ce dossier ?";
+  $("mBody").innerHTML = `<p>Le dossier ${d.f.raison ? "de <b>" + esc(d.f.raison) + "</b>" : "en cours"} sera effacé de la tablette, avec ses photos. Il n'a pas été envoyé à l'ADV : il ne pourra pas être récupéré.</p>
+    <div class="mrow"><button type="button" id="dNo">Garder</button><button type="button" class="danger" id="dYes">Supprimer</button></div>`;
+  const close = () => { $("ov").classList.add("hidden"); $("ok").classList.remove("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; };
+  $("ok").classList.add("hidden"); $("ok").onclick = close; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
+  $("dNo").onclick = close;
+  $("dYes").onclick = () => { clearTimeout(d._t); dossiers = dossiers.filter(x => x !== d); close(); history.back(); };
+  $("dNo").focus({ preventScroll: true });
+}
+$("cDel").onclick = () => { if (dCur) askDelete(dCur); };
+// En-tête : le nom du client dès qu'il est connu, et l'étape en cours
+function drawNom() { $("cNom").textContent = F().enseigne || F().raison || "Nouveau client"; $("cEtape").textContent = `Étape ${dStep + 1} : ${CL.steps[dStep]}`; $("cEntr").textContent = F().site ? "Entrepôt " + F().site : "Entrepôt à choisir"; $("cEntr").classList.toggle("att", !F().site); }
+// « Suivant » refusé : les champs vides sont marqués et le premier ramené à l'écran (sans ouvrir le clavier)
+function marquer() {
+  const l = [...$("cBody").querySelectorAll(".fl[data-req]")].filter(x => !x.querySelector("input").value.trim()).concat([...$("cBody").querySelectorAll("[data-need]")].filter(x => !dCur.ph[x.dataset.need]), [...$("cBody").querySelectorAll(".entr")].filter(() => !F().site));
+  for (const x of l) x.classList.add("manque");
+  if (l.length) l.sort((a, b) => a.compareDocumentPosition(b) & 4 ? -1 : 1)[0].scrollIntoView({ block: "center" });
+}
+function drawStep() {
+  if (!dCur) return; // écran quitté pendant la lecture d'une photo
+  idFactureDefaut(F());
+  $("cSteps").innerHTML = CL.steps.map((s, i) => `<button type="button" data-step="${i}" class="${i === dStep ? "on" : i < dStep ? "done" : ""}"${i === dStep ? ' aria-current="step"' : ""} aria-label="Étape ${i + 1} : ${esc(s)}"><i><b>${i < dStep ? "✓" : i + 1}</b><span>${s}</span></i></button>`).join("");
+  drawNom();
+  $("cBody").innerHTML = stepHtml(dStep);
+  $("cPrev").classList.toggle("hidden", dStep === 0);  $("cNext").disabled = false; // un envoi a pu rester en cours pour un autre dossier
+  $("cNext").textContent = dStep === SIGNATURE ? "Valider et envoyer à " + F().site : dRetour ? "Revenir au récapitulatif" : dStep === RECAP ? "Le client confirme ›" : "Suivant ›";
+  $("cDel").classList.toggle("hidden", dCur.status !== "brouillon"); $("cClose").textContent = "Enregistrer et quitter";
+  $("cErr").textContent = ""; $("cBody").scrollTop = 0; $("clientv").querySelector(".cbody").scrollTop = 0;
+  if (dStep === SIGNATURE) { showCgv(); initSig(); prepareJeton(); }
+}
+// Saisie : enregistrée à chaque frappe
+$("cBody").addEventListener("input", e => {
+  const t = e.target, f = F();
+  ficheModifiee();
+  if (t.dataset.k) {
+    if (t.type === "checkbox") return;
+    f[t.dataset.k] = t.value;
+    if (t.value && t.closest(".manque")) t.closest(".manque").classList.remove("manque");
+    if (t.dataset.k === "email" && dStep === SIGNATURE) {
+      $("cCgvTxt").innerHTML = cgvTexte();
+      if (dCur.sig) { dCur.sig = ""; f._resigner = true; initSig(); $("cErr").textContent = "L'e-mail a changé après la signature : le client doit signer à nouveau."; }
+    }
+    if (t.dataset.k === "raison" || t.dataset.k === "enseigne") drawNom();
+    if (t.dataset.k === "iban") $("cIbanMsg").textContent = t.value ? (ibanOk(t.value) ? "✓ IBAN valide" : "IBAN incomplet ou incorrect") : "";
+  }
+  clearTimeout(dCur._t); dCur._t = setTimeout(dSave, 400);
+});
+$("cBody").addEventListener("change", async e => {
+  if (!dCur) return;
+  const t = e.target, f = F();
+  if (t.tagName === "SELECT" && t.dataset.hc) return horAction(t.dataset.hc, t.value);
+  if (t.type === "checkbox" && t.dataset.k) { f[t.dataset.k] = t.checked;
+    if (t.dataset.k === "cgvOk") dCur.cgv = t.checked ? cgvVues : null; // la version exacte que le client a eue sous les yeux
+    await dSave(); if (t.dataset.k === "livIdem" || t.dataset.k === "facIdem") drawStep(); return; }
+  if (t.dataset.k === "iban" && ibanOk(t.value)) { f.iban = fmtIban(t.value); t.value = f.iban; dSave(); }
+  if (t.dataset.k === "idFacture") { f.idFacture = idFactureNet(t.value); idFactureDefaut(f); t.value = f.idFacture || ""; dSave(); }
+  if (t.dataset.k === "siret") { f.siret = digits(t.value); t.value = f.siret; dSave(); }
+  if (t.dataset.ph && t.files && t.files[0]) {
+    const d = dCur;
+    try { d.ph[t.dataset.ph] = await readPhoto(t.files[0]); await dSave(); if (dCur === d) drawStep(); }
+    catch (err) { $("cErr").textContent = err.message || "Photo impossible."; }
+  }
+});
+$("cBody").addEventListener("click", async e => {
+  const f = F(), c = e.target.closest("[data-v]"), g = e.target.closest("[data-goto]");
+  const hc = e.target.closest("button[data-hc]"); if (hc) { ficheModifiee(); horAction(hc.dataset.hc); return; }
+  if (g) { dRetour = true; dStep = dCur.step = +g.dataset.goto; dSave(); drawStep(); return; }
+  if (e.target.closest("[data-v],[data-phx],[data-same]")) ficheModifiee();
+  if (c) {
+    const box = c.parentElement, k = box.dataset.ck, v = c.dataset.v;
+    if (box.dataset.multi === "1") { const a = new Set(f[k] || []); a.has(v) ? a.delete(v) : a.add(v); f[k] = [...a]; }
+    else f[k] = f[k] === v && k !== "qualite" && k !== "site" ? "" : v;
+    if (k === "site") { drawNom(); box.closest(".entr").classList.remove("manque"); }
+    await dSave(); const y = $("clientv").querySelector(".cbody").scrollTop; if (k === "activite") { drawStep(); $("clientv").querySelector(".cbody").scrollTop = y; }
+    else for (const b of box.children) b.setAttribute("aria-pressed", box.dataset.multi === "1" ? (f[k] || []).includes(b.dataset.v) : f[k] === b.dataset.v);
+    return;
+  }
+  const x = e.target.closest("[data-phx]"); if (x) { delete dCur.ph[x.dataset.phx]; await dSave(); drawStep(); return; }
+  const s = e.target.closest("[data-same]"); if (s) { f[s.dataset.same] = f.email || ""; await dSave(); const i = $("cBody").querySelector(`[data-k="${s.dataset.same}"]`); if (i) { i.value = f.email || ""; i.closest(".fl").classList.remove("manque"); } return; }
+  if (e.target.closest("#cCgvLire,#cCgv canvas")) return lireCgv();
+  if (e.target.id === "cSiret") return siretLookup();
+  if (e.target.id === "cGps") return gpsHere();
+  if (e.target.id === "cSigX") { dCur.sig = ""; dSave(); initSig(); }
+});
+$("cSteps").onclick = e => { const b = e.target.closest("[data-step]"); if (!b || dCur.status !== "brouillon") return; const n = +b.dataset.step; if (n > dStep) return $("cNext").onclick(); dRetour = false; dStep = dCur.step = n; drawStep(); };
+$("cPrev").onclick = () => { if (dStep > 0) { dRetour = false; dStep = dCur.step = dStep - 1; dSave(); drawStep(); } };
+$("cNext").onclick = async () => {
+  const m = missing(dStep);
+  if (m.length) { $("cErr").textContent = "À compléter : " + m.join(", ") + "."; marquer(); return; }
+  if (dStep < SIGNATURE) { dStep = dCur.step = dRetour ? RECAP : dStep + 1; dRetour = false; await dSave(); drawStep(); return; }
+  for (let i = 0; i < RECAP; i++) if (missing(i).length) { dStep = dCur.step = i; drawStep(); $("cErr").textContent = "À compléter : " + missing(i).join(", ") + "."; return; }
+  const d = dCur, site = d.f.site; d.status = "attente"; $("cDel").classList.add("hidden"); $("cClose").textContent = "‹ Retour"; d.validated = Date.now();
+  // Rien d'autre avant sendDossier : la connexion Google doit partir de ce toucher (voir prepareJeton)
+  const enreg = dSave(), envoi = sendDossier(d, true);
+  envoiEcran();
+  try { await enreg; } catch (e) { reportError("Dossier client", e); }
+  envoiFini(d, site, await envoi); oublierAdresse(d);
+};
+function envoiEcran() {
+  envoiVue($("cBody"), "Envoi du dossier"); document.querySelector(".cbody").scrollTop = 0;
+  $("cNext").disabled = true; $("cNext").innerHTML = `<i class="tourne" aria-hidden="true"></i>Envoi en cours`; $("cErr").textContent = ""; $("cPrev").classList.add("hidden");
+}
+// Fin de l'envoi : réussi, à refaire (connexion Google ou erreur), ou sans réseau
+function envoiFini(d, site, sent) {
+  if (dCur !== d) return; // écran quitté pendant l'envoi
+  $("cNext").disabled = false;
+  $("cBody").innerHTML = sent
+    ? `<div class="done"><h3>✓ Dossier envoyé</h3>${d.envois && d.envois.length ? envoisHtml(d.envois) + `<p>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</p>` : `<ul><li>Le dossier complet est parti à l'entrepôt de ${esc(site)}.</li><li>La fiche livraison est partie à son équipe de livraison.</li>${d.clientMail ? `<li>Le client reçoit par e-mail ${d.clientMail}.</li>` : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul>`}<p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
+      ${kbisOuvert(d) ? `<div class="kbis"><p><b>Il manque le Kbis</b><small>Ajoutez-le dès que vous l'avez, depuis « Mes dossiers clients ». L'app vous le rappellera.</small></p><div><button type="button" class="primary" id="cKbisMail">Le demander au client par e-mail</button></div></div>` : ""}`
+    : navigator.onLine
+    ? `<div class="done att"><h3>Le dossier n'est pas encore parti</h3>${d.errCo ? "<p>La connexion à Google est à refaire. Touchez le bouton : le dossier partira juste après.</p>" : motifHtml(d.err, "") + partiels(d)}<button type="button" class="primary wide" id="cRenvoi">${d.errCo ? "Se reconnecter et envoyer" : "Réessayer l'envoi"}</button><p class="hint" style="margin:12px 0 0">Tout est enregistré sur l'appareil. Vous pouvez aussi l'envoyer plus tard, depuis « Création client ».</p></div>`
+    : `<div class="done att"><h3>Dossier enregistré, en attente d'envoi</h3><p>Pas de réseau pour l'instant.</p><p class="hint">Il partira à la prochaine mise à jour avec du réseau. Vous le retrouvez dans « Création client ».</p></div>`;
+  if ($("cRenvoi")) $("cRenvoi").onclick = async () => { const envoi = sendDossier(d, true); envoiEcran(); envoiFini(d, site, await envoi); oublierAdresse(d); };
+  if ($("cKbisMail")) $("cKbisMail").onclick = () => kbisMail(d);
+  $("cErr").textContent = ""; $("cPrev").classList.add("hidden"); $("cNext").textContent = "Terminer"; $("cNext").onclick = () => { $("cNext").onclick = nextHandler; history.back(); };
+}
+const nextHandler = $("cNext").onclick;
+// Adresse du client montrée à la fin de l'envoi, puis retirée du résumé gardé sur l'appareil
+function oublierAdresse(d) { if (d.status !== "envoye" || !d.envois) return; d.envois = d.envois.map(e => { if (e.qui !== "Client") return e; const { a, prevu, ...x } = e; return x; }); dSave(); }
+
+// SIRET : annuaire officiel des entreprises (API publique, sans clé)
+async function siretLookup() {
+  const f = F(), s = digits(($("cBody").querySelector('[data-k="siret"]') || {}).value || f.siret), msg = $("cSiretMsg");
+  f.siret = s;
+  if (!siretOk(s)) { msg.textContent = "Le SIRET doit faire 14 chiffres (numéro invalide)."; return; }
+  if (!navigator.onLine) { msg.textContent = "Pas de réseau : saisissez les informations à la main."; return; }
+  msg.textContent = "Recherche…";
+  try {
+    const r = await fetch("https://recherche-entreprises.api.gouv.fr/search?q=" + s + "&page=1&per_page=1");
+    const j = await r.json(), e = j && j.results && j.results[0];
+    if (!e) { msg.textContent = "Aucune entreprise trouvée pour ce SIRET : vérifiez-le ou saisissez à la main."; return; }
+    const et = (e.matching_etablissements || []).find(x => x.siret === s) || (e.siege && e.siege.siret === s ? e.siege : null) || e.siege || {};
+    const rue = [et.numero_voie, et.indice_repetition, et.type_voie, et.libelle_voie].filter(Boolean).join(" ") || (et.adresse || "").replace(/\s*\d{5}.*$/, "");
+    Object.assign(f, { raison: e.nom_raison_sociale || e.nom_complet || f.raison, siren: e.siren, tva: tvaFrom(e.siren),
+      adresse: rue || f.adresse, cp: et.code_postal || f.cp, ville: et.libelle_commune || f.ville, enseigne: f.enseigne || (et.liste_enseignes || [])[0] || "" });
+    const dir = (e.dirigeants || []).find(x => x.nom); if (dir && !f.responsable) f.responsable = [dir.prenoms, dir.nom].filter(Boolean).join(" ");
+    if (et.etat_administratif === "F") f._ferme = true;
+    ficheModifiee(); await dSave(); drawStep();
+    $("cSiretMsg").textContent = et.etat_administratif === "F" ? "Attention : cet établissement est indiqué comme fermé dans l'annuaire." : "✓ Informations remplies depuis l'annuaire : vérifiez-les.";
+  } catch (err) { msg.textContent = "Recherche impossible (" + (err.message || "réseau") + ") : saisissez à la main."; }
+}
+function gpsHere() {
+  const msg = $("cGpsMsg");
+  if (!navigator.geolocation) { msg.textContent = "Position indisponible sur cet appareil."; return; }
+  msg.textContent = "Recherche de la position…";
+  navigator.geolocation.getCurrentPosition(async p => {
+    dCur.gps = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() }; await dSave();
+    msg.textContent = `✓ Position enregistrée (précision ${Math.round(p.coords.accuracy)} m)`;
+  }, err => { msg.textContent = err.code === 1 ? "Position refusée : autorisez la localisation pour l'app dans les réglages." : "Position introuvable : réessayez à l'extérieur."; },
+  { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+}
+// CGV : PDF « CGV… » du dossier d'administration, gardé dans la tablette pour être lu sans réseau
+// La case d'acceptation reste bloquée tant que les CGV ne sont pas à l'écran.
+let cgvVues = null;
+async function showCgv() {
+  const box = $("cCgv"), d = dCur, caseOk = $("cBody").querySelector('[data-k="cgvOk"]');
+  const bloque = b => { caseOk.disabled = b; caseOk.closest(".tog").classList.toggle("off", b); if (b) { caseOk.checked = d.f.cgvOk = false; d.cgv = null; dSave(); } };
+  cgvVues = null; caseOk.disabled = true; caseOk.closest(".tog").classList.add("off");
+  const c = await get("meta", "cgv");
+  if (!box.isConnected) return;
+  if (!c || !c.blob) { bloque(true); box.innerHTML = '<p class="hint warn">Les CGV ne sont pas encore dans la tablette : faites une mise à jour en Wi-Fi.</p>'; return; }
+  try {
+    const doc = await pdfFrom(c.blob, "bg"); box.innerHTML = "";
+    const w = Math.min(box.clientWidth || 700, 900), dpr = devicePixelRatio || 1;
+    for (let i = 1; i <= doc.numPages; i++) {
+      const pg = await doc.getPage(i), v0 = pg.getViewport({ scale: 1 }), fit = w * dpr / v0.width;
+      // Assez fin pour rester net en zoomant, sans dépasser la mémoire d'un téléphone (12 millions de points en tout)
+      const v = pg.getViewport({ scale: Math.max(fit, Math.min(fit * 3, Math.sqrt(12e6 / doc.numPages / (v0.width * v0.height)))) });
+      const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height; cv.style.width = "100%";
+      await pg.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise; box.appendChild(cv);
+    }
+    doc.destroy();
+    if (!box.isConnected) return;
+    if (d.f.cgvOk && (!d.cgv || d.cgv.sha256 !== c.sha256)) bloque(true); // CGV remplacées depuis l'acceptation : à accepter à nouveau
+    cgvVues = { id: c.id, name: c.name, sha256: c.sha256 }; bloque(false); $("cCgvLire").disabled = false;
+  } catch (e) { if (!box.isConnected) return; bloque(true); box.innerHTML = '<p class="hint warn">CGV illisibles sur cet appareil.</p>'; reportError("CGV", e); }
+}
+/* CGV en plein écran : zoom à deux doigts, boutons − et +, double touche. Seule la page des CGV bouge.
+   Les pages affichées sous la case sont déplacées ici, puis remises à leur place. */
+let cgvZ = 1;
+function lireCgv() {
+  if ($("cCgvLire").disabled) return;
+  $("cgvPg").append(...$("cCgv").querySelectorAll("canvas"));
+  $("cgvv").classList.remove("hidden"); history.pushState({ c: 2 }, ""); cgvZ = 1; $("cgvPg").style.width = "100%"; $("cgvBox").scrollTo(0, 0); cgvBtns(); $("cgvClose").focus({ preventScroll: true });
+}
+function fermerCgv() { $("cgvv").classList.add("hidden"); if ($("cCgv")) { $("cCgv").append(...$("cgvPg").children); $("cCgvLire").focus({ preventScroll: true }); } else $("cgvPg").innerHTML = ""; }
+const cgvBtns = () => { $("cgvOut").disabled = cgvZ <= 1; $("cgvIn").disabled = cgvZ >= 5; };
+// Zoom autour d'un point de l'écran (par défaut le milieu), qui reste sous les doigts
+function cgvZoom(z, x, y) {
+  const b = $("cgvBox"), n = Math.max(1, Math.min(5, z)), k = n / cgvZ;
+  if (x === undefined) { x = b.clientWidth / 2; y = b.clientHeight / 2; }
+  const l = (b.scrollLeft + x) * k - x, t = (b.scrollTop + y) * k - y;
+  cgvZ = n; $("cgvPg").style.width = n * 100 + "%"; b.scrollLeft = l; b.scrollTop = t; cgvBtns();
+}
+$("cgvClose").onclick = () => history.back();
+$("cgvIn").onclick = () => cgvZoom(cgvZ * 1.4);
+$("cgvOut").onclick = () => cgvZoom(cgvZ / 1.4);
+{
+  const b = $("cgvBox"), ecart = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); let p = null, tap = 0, txy = null, bouge = false;
+  b.addEventListener("touchstart", e => { bouge = e.touches.length > 1; if (e.touches.length === 2) { p = { d: ecart(e.touches), z: cgvZ }; e.preventDefault(); } }, { passive: false });
+  b.addEventListener("touchmove", e => {
+    bouge = true; if (!p || e.touches.length !== 2) return;
+    e.preventDefault(); const r = b.getBoundingClientRect(), [u, v] = e.touches;
+    cgvZoom(p.z * ecart(e.touches) / p.d, (u.clientX + v.clientX) / 2 - r.left, (u.clientY + v.clientY) / 2 - r.top);
+  }, { passive: false });
+  b.addEventListener("touchend", e => {
+    if (e.touches.length < 2 && p) { p = null; return; }
+    if (bouge || !e.changedTouches.length) return;
+    const t = e.changedTouches[0], r = b.getBoundingClientRect(), x = t.clientX - r.left, y = t.clientY - r.top, n = Date.now();
+    if (n - tap < 320 && txy && Math.hypot(x - txy[0], y - txy[1]) < 40) { cgvZoom(cgvZ > 1.2 ? 1 : 2.5, x, y); tap = 0; } else { tap = n; txy = [x, y]; }
+  });
+  for (const ev of ["gesturestart", "gesturechange"]) document.addEventListener(ev, e => { if (!$("cgvv").classList.contains("hidden")) e.preventDefault(); }, { passive: false }); // iPhone : pas de zoom de tout l'écran
+}
+// Signature au doigt
+function initSig() {
+  const cv = $("cSig"); if (!cv) return;
+  const r = cv.getBoundingClientRect(), k = devicePixelRatio || 1;
+  cv.width = Math.round(r.width * k); cv.height = Math.round(r.height * k);
+  const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height);
+  cx.lineWidth = 2.5 * k; cx.lineCap = cx.lineJoin = "round"; cx.strokeStyle = "#14204f";
+  if (dCur.sig) { const im = new Image(); im.onload = () => cx.drawImage(im, 0, 0, cv.width, cv.height); im.src = dCur.sig; }
+  let last = null;
+  const pt = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
+  cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); last = pt(e); e.preventDefault(); };
+  cv.onpointermove = e => { if (!last) return; const p = pt(e); cx.beginPath(); cx.moveTo(...last); cx.lineTo(...p); cx.stroke(); last = p; e.preventDefault(); };
+  cv.onpointerup = cv.onpointercancel = () => { if (!last) return; last = null; dCur.sig = cv.toDataURL("image/png"); delete dCur.f._resigner; dSave(); };
+}
+
+/* Envoi au script de suivi. Renvoie true si le dossier est parti. */
+function sendDossier(d, interactive) { return d.status === "envoye" ? Promise.resolve(true) : enCours(d.id, () => dossierEnvoi(d, interactive)); }
+async function dossierEnvoi(d, interactive) {
+  if (!CL.sites.includes(d.f.site)) { d.status = "erreur"; d.errCo = false; d.err = "Entrepôt LIDIS non choisi : touchez « Modifier », c'est à l'étape 1."; await dSave(); return false; }
+  if (!navigator.onLine) { d.status = "attente"; await dSave(); renderDossiers(); return false; }
+  try {
+    const tok = interactive ? await getToken() : (token && tokenExp > Date.now() + 60000 ? token : null);
+    if (!tok) { d.status = "attente"; return false; }
+    const payload = { id: d.id, test: TEST, commercial: ls.get("email") || "", created: d.created, validated: d.validated || Date.now(),
+      f: Object.fromEntries(Object.entries(d.f).filter(([k]) => !k.startsWith("_"))), ph: d.ph, sig: d.sig, gps: d.gps,
+      cgv: d.cgv || null, reglement: CL.reglement, appv: APPV };
+    const j = await posteScript({ token: tok, action: "dossier", dossier: payload });
+    if (j) d.envois = Array.isArray(j.envois) ? j.envois : [];
+    if (j && j.error === "auth") jetonRefuse();
+    if (!j || !j.ok) throw new Error(j && j.error ? j.error + (j.detail ? " : " + j.detail : "") : "réponse invalide");
+    if (!j.folder) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
+    // Envoyé : on ne garde que le résumé, jamais les pièces, photos ni signature (et l'e-mail du client tant que son Kbis manque, pour le lui demander)
+    const sansKbis = !payload.ph.kbis;
+    Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", errCo: false, folder: j.folder || "", clientMail: j.recap ? "son récapitulatif et les CGV signées" : j.client ? "les CGV et son acceptation signée" : "", sante: j.sante || "" });
+    delete d.cgv; delete d.cgvMail; // cgvMail : ancien envoi des CGV à l'étape 1 (v2.10 à v2.24)
+    d.f = { raison: d.f.raison, ville: d.f.ville, siret: d.f.siret, ...(sansKbis ? { email: d.f.email } : {}) };
+    if (sansKbis) d.kbis = { st: "du", at: Date.now() };
+    track("client", null, "envoyé");
+    return true;
+  } catch (e) {
+    d.status = "erreur"; d.errCo = !!e.connexion; d.err = e.message || "erreur"; reportError("Dossier client", e);
+    return false;
+  } finally { await dSave(); }
+}
+async function sendPending() {
+  for (const d of [...dossiers]) if (d.status === "attente" || d.status === "erreur") await sendDossier(d, false);
+  for (const d of dossiers) if (kbisOuvert(d) && d.kbis.st !== "du") await sendKbis(d, false);
+  await syncComptes();
+}
+async function loadCgv(all) {
+  const f = all.filter(x => x.admin && /^cgv/i.test(x.name) && (x.mimeType === "application/pdf" || /\.pdf$/i.test(x.name))).sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime))[0];
+  if (!f) return;
+  const key = f.id + "|" + (f.md5Checksum || f.modifiedTime), old = await get("meta", "cgv");
+  if (old && old.key === key) return;
+  const blob = await adminBlob(f), h = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  await put("meta", "cgv", { key, id: f.id, name: f.name, blob, sha256: [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("") });
+}
+addEventListener("online", () => { prepareJeton(); sendPending(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") prepareJeton(); });
+
 (async () => {
   if ("serviceWorker" in navigator) {
     // Nouvelle version publiée : l'app se recharge seule (hors lecture d'un document), et vérifie à chaque retour au premier plan
     const hadCtl = !!navigator.serviceWorker.controller; let reloaded = false;
-    const reloadSoon = () => { if (reloaded || !hadCtl) return; if (!$("viewer").classList.contains("hidden") || !$("stockv").classList.contains("hidden")) return setTimeout(reloadSoon, 5000); reloaded = true; location.reload(); };
+    const reloadSoon = () => { if (reloaded || !hadCtl) return; if (envois.size || !$("viewer").classList.contains("hidden") || !$("stockv").classList.contains("hidden") || !$("clientv").classList.contains("hidden") || !$("encv").classList.contains("hidden")) return setTimeout(reloadSoon, 5000); reloaded = true; location.reload(); };
     navigator.serviceWorker.addEventListener("controllerchange", reloadSoon);
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
       reg.update().catch(() => {});
@@ -1848,11 +2680,13 @@ if (TEST) {
   try { await openDb(); } catch (e) { showHello(); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
   index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
   stock = (await get("meta", "stock")) || null; showStockBtn();
+  dossiers = (await get("meta", "dossiers")) || []; for (const d of dossiers) delete d._sending; // marque laissée par les versions avant v2.36
+  renderDossiers();
   tarif = (await get("meta", "tarif")) || null;
   have = new Set(await keys("files")); await loadThumbs();
   $("state").textContent = stateText();
   if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "App non configurée : l'ID client Google manque."; return; }
-  showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack();
+  prepareJeton(); showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack(); syncComptes();
   setTimeout(background, 4000); // reprend les tâches de fond interrompues (aperçus, premières pages, index)
 })();
 })();
