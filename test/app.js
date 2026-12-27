@@ -1745,7 +1745,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.32";
+const APPV = "v2.33";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1980,7 +1980,7 @@ const CL = {
   sites: ["Bordeaux", "Hautefort", "Montauban"], // le script envoie le dossier à l'adresse du site choisi
   activites: ["Boulangerie", "Alimentation", "Tabac", "Station", "GMS", "Autres"],
   jours: ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"],
-  horaires: ["7h-19h", "8h-20h", "7h-13h", "7h-13h / 15h-19h", "8h-12h / 14h-18h", "24h/24"], // les plus courants, à toucher puis à ajuster
+  horaires: ["7h-19h", "8h-20h", "7h-13h", "24h/24", "7h-13h / 15h-19h", "8h-12h / 14h-18h"], // les plus courants, à toucher puis à ajuster
   creneaux: ["Comme les horaires d'ouverture", "Avant l'ouverture", "Le matin", "L'après-midi"],
   consignes: ["Code / digicode", "Interphone", "Accès poids lourd difficile", "Stationnement difficile", "Livrer en réserve", "Chambre froide", "Reprise palettes"],
   qualites: ["Gérant", "Responsable", "Directeur", "Associé"],
@@ -2215,9 +2215,9 @@ function startClient() {
   if (!l.length) return openClient(null);
   $("mt").textContent = "Création client";
   $("mBody").innerHTML = `<p>${l.length > 1 ? "Ces dossiers sont à terminer." : "Un dossier est à terminer."}</p><div class="dossiers">${l.map(d => `<button type="button" class="dos" data-rep="${esc(d.id)}"><span><b>${esc(d.f.raison || d.f.enseigne || "Nouveau client")}</b><small>${br(d) ? `Étape ${dEtape(d)} sur ${CL.steps.length} : ${esc(CL.steps[dEtape(d) - 1])}` : esc(statusLabel(d)[0])}</small></span><em class="st ${br(d) ? "draft" : statusLabel(d)[1]}">${br(d) ? "Reprendre" : "Ouvrir"}</em></button>`).join("")}</div>
-    <button type="button" class="wide" id="dNeuf" style="margin:12px 0">Nouveau client</button>`;
-  const close = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
-  $("ok").textContent = "Fermer"; $("ok").onclick = close; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
+    <button type="button" class="primary wide" id="dNeuf" style="margin-top:12px">Nouveau client</button>`;
+  const close = () => { $("ov").classList.add("hidden"); $("ok").classList.remove("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; };
+  $("ok").classList.add("hidden"); $("ok").onclick = close; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); // la croix suffit pour fermer
   $("dNeuf").onclick = () => { close(); openClient(null); };
   for (const b of $("mBody").querySelectorAll("[data-rep]")) b.onclick = () => { close(); const d = dossiers.find(d => d.id === b.dataset.rep); if (d) d.status === "attente" || d.status === "erreur" ? askSend(d) : br(d) && openClient(d); };
 }
@@ -2225,18 +2225,21 @@ $("cClose").onclick = () => history.back();
 addEventListener("popstate", () => { if (!$("clientv").classList.contains("hidden")) closeClient(); });
 
 const F = () => dCur.f;
-const inp = (k, label, o = {}) => `<label class="fl${o.half ? " half" : ""}"><span>${label}${o.req ? " *" : ""}</span><input data-k="${k}" value="${esc(F()[k] || "")}" ${o.type ? `type="${o.type}"` : ""} ${o.im ? `inputmode="${o.im}"` : ""} ${o.ph ? `placeholder="${esc(o.ph)}"` : ""} autocomplete="off"></label>`;
-const chips = (k, opts, multi) => `<div class="cchips" data-ck="${k}" data-multi="${multi ? 1 : 0}">${opts.map(o => `<button type="button" data-v="${esc(o)}" aria-pressed="${multi ? (F()[k] || []).includes(o) : F()[k] === o}">${esc(o)}</button>`).join("")}</div>`;
+const inp = (k, label, o = {}) => `<label class="fl${o.half ? " half" : ""}${o.cl ? " " + o.cl : ""}"${o.req ? " data-req" : ""}><span>${label}${o.req ? " *" : ""}</span><input data-k="${k}" value="${esc(F()[k] || "")}" ${o.type ? `type="${o.type}"` : ""} ${o.im ? `inputmode="${o.im}"` : ""} placeholder="${esc(o.ph || " ")}" autocomplete="off"></label>`;
+const chips = (k, opts, multi) => `<div class="cchips${opts.length < 4 ? " seg" : ""}" data-ck="${k}" data-multi="${multi ? 1 : 0}">${opts.map(o => `<button type="button" data-v="${esc(o)}" aria-pressed="${multi ? (F()[k] || []).includes(o) : F()[k] === o}">${esc(o)}</button>`).join("")}</div>`;
 const tog = (k, label) => `<label class="tog"><input type="checkbox" data-k="${k}" ${F()[k] ? "checked" : ""}><span>${label}</span></label>`;
+// Une rubrique : son titre et son explication, puis ce qu'il y a à remplir (côte à côte sur tablette)
+const sec = (titre, aide, contenu) => `<section class="sec"><header><h4>${titre}</h4>${aide ? `<p class="hint">${aide}</p>` : ""}</header><div>${contenu}</div></section>`;
+const champs = h => `<div class="champs">${h}</div>`; // champs collés les uns aux autres, comme sur une fiche papier
 const photo = (k, label, req, pdf) => {
   const p = dCur.ph[k];
-  return `<div class="ph"><div class="phl"><b>${label}${req ? " *" : ""}</b>${p ? `<small>✓ ${p.type === "application/pdf" ? esc(p.name) : "photo enregistrée"}</small>` : "<small>Pas encore fournie</small>"}</div>
-    ${p && p.type !== "application/pdf" ? `<img src="${p.data}" alt="">` : ""}
-    <label class="phb${p ? " alt" : ""}"><input type="file" accept="image/*" capture="environment" data-ph="${k}" hidden>${p && p.type !== "application/pdf" ? "Reprendre" : "Prendre en photo"}</label>
-    <label class="phb alt"><input type="file" accept="image/*${pdf ? ",application/pdf" : ""}" data-ph="${k}" data-src="fichier" hidden>${pdf ? "Choisir un fichier" : "Choisir une photo"}</label>
-    ${p ? `<button type="button" class="phx" data-phx="${k}" aria-label="Retirer">✕</button>` : ""}</div>`;
+  return `<div class="ph${p ? " ok" : ""}"${req ? ` data-need="${k}"` : ""}>${p && p.type !== "application/pdf" ? `<img src="${p.data}" alt="">` : ""}<div class="phl"><b>${label}${req ? " *" : ""}</b><small>${!p ? "Pas encore fournie" : p.type === "application/pdf" ? "✓ " + esc(p.name) : "✓ Photo enregistrée"}</small></div>
+    ${p ? `<button type="button" class="phx linkbtn" data-phx="${k}">Retirer</button>` : ""}
+    <div class="phs"><label class="phb${p ? " alt" : ""}"><input type="file" accept="image/*" capture="environment" data-ph="${k}" hidden>${p && p.type !== "application/pdf" ? "Reprendre" : "Prendre en photo"}</label>
+    <label class="phb alt"><input type="file" accept="image/*${pdf ? ",application/pdf" : ""}" data-ph="${k}" data-src="fichier" hidden>${pdf ? "Choisir un fichier" : "Choisir une photo"}</label></div></div>`;
 };
-const adr = (p, label) => `<h4>${label}</h4>${inp(p + "Adresse", "Adresse", { req: 1 })}${inp(p + "Cp", "Code postal", { req: 1, im: "numeric", half: 1 })}${inp(p + "Ville", "Ville", { req: 1, half: 1 })}`;
+const cpVille = p => inp(p ? p + "Cp" : "cp", "Code postal", { req: 1, im: "numeric", cl: "cp" }) + inp(p ? p + "Ville" : "ville", "Ville", { req: 1, cl: "ville" });
+const adr = p => inp(p + "Adresse", "Adresse", { req: 1 }) + cpVille(p);
 
 /* Horaires d'ouverture et de livraison, en quelques touches. « plages » = groupes de jours aux mêmes horaires :
    [{ j: ["Lundi", …], h: "7h-13h / 15h-19h" }]. Un jour n'est que dans un groupe ; dans aucun, il est fermé.
@@ -2280,7 +2283,7 @@ function horHeures(k, txt) {
   const t = hParse(txt); if (!t) return "";
   const heure = (m, i) => { const nom = (i % 2 ? "Fin" : "Début") + (t.length > 2 ? i < 2 ? " du matin" : " de l'après-midi" : ""), o = []; for (let x = 0; x <= (i ? H_MAX : 1425); x += 15) o.push(x); if (!o.includes(m)) o.push(m);
     return `<span class="hs"><button type="button" data-hc="m|${k}|${i}|-30" aria-label="${nom} : plus tôt">−</button><select data-hc="s|${k}|${i}" aria-label="${nom}">${o.sort((a, b) => a - b).map(x => `<option value="${x}"${x === m ? " selected" : ""}>${hFmt(x)}</option>`).join("")}</select><button type="button" data-hc="m|${k}|${i}|30" aria-label="${nom} : plus tard">+</button></span>`; };
-  const ligne = i => `<div class="hl"><div><span>de</span>${heure(t[i], i)}</div><div><span>à</span>${heure(t[i + 1], i + 1)}</div></div>`;
+  const ligne = i => `<div class="hl">${heure(t[i], i)}<span>à</span>${heure(t[i + 1], i + 1)}</div>`;
   return ligne(0) + (t.length > 2 ? ligne(2) : "")
     + (t.length > 2 ? `<button type="button" class="linkbtn" data-hc="c|${k}">Retirer la coupure</button>` : t[0] < 780 && t[1] > 900 ? `<button type="button" class="linkbtn" data-hc="c|${k}">Ajouter une coupure</button>` : "");
 }
@@ -2290,15 +2293,14 @@ function horHtml() {
   const bloc = (p, i) => { const pre = !p.h || CL.horaires.includes(p.h) || hParse(p.h) ? CL.horaires : [p.h, ...CL.horaires];
     return `<section class="hb">${i ? `<header><b>Jours différents</b><button type="button" class="linkbtn" data-hc="x|${i}">Retirer</button></header>` : ""}
     ${jours("j|" + i, j => p.j.includes(j), CL.jours)}
-    <div class="cchips">${pre.map(h => bt("p|" + i + "|" + h, p.h === h, h)).join("")}</div>${horHeures(i, p.h)}</section>`; };
+    <div class="cchips hp">${pre.map(h => bt("p|" + i + "|" + h, p.h === h, h)).join("")}</div>${horHeures(i, p.h)}</section>`; };
   const c = f.creneaux || [], precis = c.find(hParse), libres = c.filter(v => v !== precis && !CL.creneaux.includes(v)); // libres : créneaux d'un ancien brouillon
   const res = horTexte(f);
-  return `<h4>Horaires d'ouverture</h4><p class="hint">Cochez les jours d'ouverture, touchez les horaires les plus proches, puis ajustez si besoin.</p>
-    ${ps.map(bloc).join("")}
-    ${ps.some(p => p.h) ? `<button type="button" class="wide" data-hc="a">+ Certains jours sont différents</button>` : ""}
-    ${res ? `<p class="hres" role="status">${esc(res)}</p>` : ""}
-    <h4>Quand livrer ? *</h4><p class="hint">Plusieurs choix possibles.</p><div class="cchips">${[...libres, ...CL.creneaux].map(v => bt("l|" + v, c.includes(v), v)).join("")}${bt("l|precis", !!precis, "Heures précises")}</div>${precis ? horHeures("L", precis) : ""}
-    <h4>Jours sans livraison possible</h4>${!f._sansLivMain && (f.sansLiv || []).length ? `<p class="hint">Remplis d'après les jours de fermeture.</p>` : ""}${jours("n", j => (f.sansLiv || []).includes(j), CL.jours.slice(0, 6))}`;
+  return sec("Horaires d'ouverture", "Cochez les jours, touchez les horaires les plus proches, puis ajustez si besoin.", ps.map(bloc).join("")
+      + (res ? `<p class="hres" role="status">${esc(res).replace(/ ; /g, "<br>")}</p>` : "")
+      + (ps.some(p => p.h) ? `<button type="button" class="wide" data-hc="a">+ Certains jours sont différents</button>` : ""))
+    + sec("Quand livrer ? *", "Plusieurs choix possibles.", `<div class="cchips">${[...libres, ...CL.creneaux].map(v => bt("l|" + v, c.includes(v), v)).join("")}${bt("l|precis", !!precis, "Heures précises")}</div>${precis ? horHeures("L", precis) : ""}`)
+    + sec("Jours sans livraison", !f._sansLivMain && (f.sansLiv || []).length ? "Remplis d'après les jours de fermeture." : "", jours("n", j => (f.sansLiv || []).includes(j), CL.jours.slice(0, 6)));
 }
 function horAction(hc, val) {
   const f = F(), ps = horPlages(f), [a, k, x, y] = hc.split("|"), p = ps[k];
@@ -2329,59 +2331,39 @@ function horAction(hc, val) {
 function stepHtml(n) {
   const f = F();
   if (n === 0) return `<h3>Le client</h3>
-    <h4>Site LIDIS de rattachement *</h4>${chips("site", CL.sites)}
-    <div class="row">${inp("siret", "N° SIRET", { req: 1, im: "numeric", ph: "14 chiffres" })}<button type="button" id="cSiret" class="primary">Rechercher</button></div>
-    <p class="hint" id="cSiretMsg">Avec du réseau, la recherche remplit la dénomination, le SIREN, la TVA et l'adresse depuis l'annuaire officiel des entreprises.</p>
-    ${inp("raison", "Dénomination sociale", { req: 1 })}${inp("siren", "SIREN", { im: "numeric", half: 1 })}${inp("tva", "N° TVA intracommunautaire", { half: 1 })}
-    ${inp("adresse", "Adresse du magasin", { req: 1 })}${inp("cp", "Code postal", { req: 1, im: "numeric", half: 1 })}${inp("ville", "Ville", { req: 1, half: 1 })}
-    ${inp("responsable", "Nom du propriétaire ou responsable", { req: 1 })}
-    <h4>Activité *</h4>${chips("activite", CL.activites)}${inp("enseigne", "Enseigne" + (f.activite === "GMS" ? " (obligatoire pour une GMS)" : ""), { req: f.activite === "GMS" })}
-    ${inp("telFixe", "Téléphone fixe", { type: "tel", half: 1 })}${inp("telPort", "Portable", { type: "tel", half: 1 })}
-    ${inp("email", "E-mail principal", { req: 1, type: "email" })}
-    <p class="hint">Le client y recevra le récapitulatif de son ouverture de compte et les CGV signées.</p>`;
+    ${sec("Site LIDIS de rattachement *", "", chips("site", CL.sites))}
+    ${sec("Société", `<span id="cSiretMsg">Avec du réseau, le SIRET remplit la société, la TVA et l'adresse.</span>`, champs(`<div class="row">${inp("siret", "N° SIRET", { req: 1, im: "numeric", ph: "14 chiffres" })}<button type="button" id="cSiret" class="primary">Rechercher</button></div>
+      ${inp("raison", "Dénomination sociale", { req: 1 })}${inp("siren", "SIREN", { im: "numeric", half: 1 })}${inp("tva", "N° TVA", { half: 1 })}`))}
+    ${sec("Magasin", "", `<p class="lab">Activité *</p>` + chips("activite", CL.activites) + champs(inp("enseigne", "Enseigne" + (f.activite === "GMS" ? " (obligatoire pour une GMS)" : ""), { req: f.activite === "GMS" }) + inp("adresse", "Adresse du magasin", { req: 1 }) + cpVille("")))}
+    ${sec("Contact", "Le client recevra à cet e-mail le récapitulatif de son ouverture de compte et les CGV signées.", champs(inp("responsable", "Propriétaire ou responsable", { req: 1 }) + inp("telFixe", "Téléphone fixe", { type: "tel", half: 1 }) + inp("telPort", "Portable", { type: "tel", half: 1 }) + inp("email", "E-mail principal", { req: 1, type: "email" })))}`;
   if (n === 1) return `<h3>Adresses et règlement</h3>
-    ${tog("livIdem", "Livraison à l'adresse du magasin")}${f.livIdem ? "" : adr("liv", "Adresse de livraison")}
-    ${tog("facIdem", "Facturation à l'adresse du magasin")}${f.facIdem ? "" : `<h4>Facturation</h4>${inp("facSociete", "Nom de société (pour la facture)", { req: 1, ph: "S'il diffère du magasin ou de l'enseigne" })}` + adr("fac", "Adresse de facturation")}
-    <h4>Conditions de règlement</h4><ul class="rules">${CL.reglement.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
-    ${tog("reglOk", "Le client a pris connaissance de ces conditions *")}
-    <h4>Mode de règlement *</h4>${chips("mode", ["Virement", "Prélèvement"])}
-    <h4>RIB *</h4>${inp("titulaire", "Titulaire du compte", { req: 1 })}${inp("iban", "IBAN", { req: 1, ph: "FR76 …" })}<p class="hint" id="cIbanMsg">${f.iban ? (ibanOk(f.iban) ? "✓ IBAN valide" : "IBAN incorrect : vérifiez la saisie.") : ""}</p>${inp("bic", "BIC", { half: 1 })}
-    ${photo("rib", "RIB (photo ou PDF)", true, true)}`;
+    ${sec("Livraison et facturation", "", tog("livIdem", "Livrer à l'adresse du magasin") + (f.livIdem ? "" : champs(adr("liv")))
+      + tog("facIdem", "Facturer à l'adresse du magasin") + (f.facIdem ? "" : champs(inp("facSociete", "Nom de société (pour la facture)", { req: 1 }) + adr("fac"))))}
+    ${sec("Conditions de règlement", "À lire au client.", `<ul class="rules">${CL.reglement.map(r => `<li>${esc(r)}</li>`).join("")}</ul>${tog("reglOk", "Le client a pris connaissance de ces conditions *")}`)}
+    ${sec("Mode de règlement *", "", chips("mode", ["Virement", "Prélèvement"]))}
+    ${sec("RIB *", "", champs(inp("titulaire", "Titulaire du compte", { req: 1 }) + inp("iban", "IBAN", { req: 1, ph: "FR76 …" }) + inp("bic", "BIC", {}))
+      + `<p class="hint sous" id="cIbanMsg">${f.iban ? (ibanOk(f.iban) ? "✓ IBAN valide" : "IBAN incorrect : vérifiez la saisie.") : ""}</p>` + photo("rib", "RIB (photo ou PDF)", true, true))}`;
   if (n === 2) return `<h3>Horaires et livraison</h3>
     <div id="cHor">${horHtml()}</div>
-    ${photo("devanture", "Photo de la devanture", true)}${photo("porte", "Photo de la porte de livraison (si différente)")}
-    <h4>Position de l'entrée de livraison</h4>
-    <button type="button" id="cGps" class="wide">📍 Je suis à l'entrée de livraison</button><p class="hint" id="cGpsMsg">${dCur.gps ? `✓ Position enregistrée (précision ${Math.round(dCur.gps.acc)} m)` : "Touchez le bouton une fois devant la porte : le chauffeur aura l'itinéraire jusqu'à elle."}</p>
-    <h4>Consignes au chauffeur</h4>${chips("consignes", CL.consignes, true)}
-    <label class="fl"><span>Commentaire</span><textarea data-k="commentaire" rows="3" placeholder="Code, accès, où déposer…">${esc(f.commentaire || "")}</textarea></label>
-    ${inp("recepNom", "Qui réceptionne", { half: 1 })}${inp("recepTel", "Son téléphone", { type: "tel", half: 1 })}`;
+    ${sec("Pour le chauffeur", "Une fois devant la porte, enregistrez votre position : le chauffeur aura l'itinéraire jusqu'à elle.", photo("devanture", "Photo de la devanture", true) + photo("porte", "Photo de la porte de livraison (si différente)")
+      + `<button type="button" id="cGps" class="wide">Je suis à l'entrée de livraison</button><p class="hint sous" id="cGpsMsg">${dCur.gps ? `✓ Position enregistrée (précision ${Math.round(dCur.gps.acc)} m)` : ""}</p>`)}
+    ${sec("Consignes", "Plusieurs choix possibles.", chips("consignes", CL.consignes, true) + champs(`<label class="fl"><span>Commentaire</span><textarea data-k="commentaire" rows="2" placeholder="Code, accès, où déposer…">${esc(f.commentaire || "")}</textarea></label>`
+      + inp("recepNom", "Qui réceptionne", { half: 1 }) + inp("recepTel", "Son téléphone", { type: "tel", half: 1 })))}`;
   if (n === 3) {
-    const same = k => `<button type="button" class="same" data-same="${k}">= e-mail principal</button>`;
-    return `<h3>E-mails et site</h3><p class="hint">E-mail principal : <b>${esc(f.email || "non renseigné")}</b></p>
-    <h4>1. Alertes produits et retraits (DGCCRF)</h4>
-    <div class="row">${inp("mailQualite", "E-mail qualité", { req: 1, type: "email" })}${same("mailQualite")}</div>
-    ${inp("smsCrise", "Portable pour SMS de crise", { req: 1, type: "tel", half: 1 })}${inp("nomCrise", "Nom du responsable", { req: 1, half: 1 })}
-    <h4>2. Bons de livraison par e-mail</h4>
-    <div class="row">${inp("mailExploit", "E-mail pour les bons de livraison", { req: 1, type: "email" })}${same("mailExploit")}</div>
-    <div class="row">${inp("mailCompta", "Deuxième e-mail (facultatif), la comptabilité par exemple", { type: "email" })}${same("mailCompta")}</div>
-    <h4>3. Factures par facturation électronique (RFE)</h4>
-    ${inp("idFacture", "Adresse de facturation électronique")}
-    <p class="hint">Remplie avec le SIREN. À compléter si le client a une adresse plus précise : SIREN_SIRET, SIREN_SIRET_code de routage ou SIREN_suffixe.${f.facIdem ? "" : ` <b>Les factures sont au nom de ${esc(f.facSociete || "une autre société")} : si son SIREN est différent, indiquez-le ici.</b>`}</p>
-    <h4>4. Catalogues et nouveautés</h4>
-    <div class="row">${inp("mailCata", "E-mail pour les catalogues", { type: "email" })}${same("mailCata")}</div>
-    <h4>5. Accès au e-commerce LIDIS *</h4><p class="hint">Le client souhaite-t-il passer ses commandes sur le site ?</p>${chips("ecommerce", ["Oui", "Non"])}`;
+    const mel = (k, label, o = {}) => `<div class="row">${inp(k, label, { ...o, type: "email" })}${mailOk(f.email) ? `<button type="button" class="same" data-same="${k}">E-mail principal</button>` : ""}</div>`;
+    return `<h3>E-mails et site</h3>${mailOk(f.email) ? `<p class="hint">Le bouton « E-mail principal » recopie <b>${esc(f.email)}</b>.</p>` : ""}
+    ${sec("Alertes produits et retraits (DGCCRF)", "Pour prévenir le client si un produit doit être retiré de la vente.", champs(mel("mailQualite", "E-mail qualité", { req: 1 }) + inp("nomCrise", "Responsable", { req: 1, half: 1 }) + inp("smsCrise", "Portable (SMS)", { req: 1, type: "tel", half: 1 })))}
+    ${sec("Bons de livraison par e-mail", "Un deuxième e-mail est possible, pour la comptabilité par exemple.", champs(mel("mailExploit", "E-mail", { req: 1 }) + mel("mailCompta", "Deuxième e-mail (facultatif)")))}
+    ${sec("Factures par facturation électronique (RFE)", `Le SIREN suffit. À compléter si le client a une adresse plus précise : SIREN_SIRET, SIREN_SIRET_code de routage ou SIREN_suffixe.${f.facIdem ? "" : ` <b>Les factures sont au nom de ${esc(f.facSociete || "une autre société")} : si son SIREN est différent, indiquez-le ici.</b>`}`, champs(inp("idFacture", "Adresse de facturation électronique")))}
+    ${sec("Catalogues et nouveautés", "", champs(mel("mailCata", "E-mail (facultatif)")))}
+    ${sec("Accès au e-commerce LIDIS *", "Le client souhaite-t-il commander sur le site ?", chips("ecommerce", ["Oui", "Non"]))}`;
   }
   if (n === RECAP) return recapHtml();
   return `<h3>Pièces et signature</h3>
-    ${photo("kbis", "Kbis de moins de 3 mois", false, true)}
-    ${dCur.ph.kbis ? "" : `<p class="hint">Pas de Kbis sous la main ? Envoyez le dossier sans : l'app vous rappellera de l'ajouter.</p>`}${photo("autre", "Autre pièce (facultatif)", false, true)}
-    <p class="hint">✓ Le RIB a déjà été fourni à l'étape 2.</p>
-    <h4>Conditions générales de vente</h4><div class="cgv" id="cCgv"><p class="hint">Chargement des CGV…</p></div>
-    ${tog("cgvOk", "Le client a lu et accepte les conditions générales de vente *")}
-    ${f._resigner && !dCur.sig ? '<p class="hint warn">La fiche a changé après la signature : le client doit signer à nouveau.</p>' : ""}
-    ${inp("sigNom", "Nom du signataire", { req: 1 })}<h4>Qualité *</h4>${chips("qualite", CL.qualites)}
-    <h4>Signature du client *</h4><div class="sigw"><canvas id="cSig"></canvas><button type="button" id="cSigX">Effacer</button></div>
-    <p class="hint">Une seule signature vaut pour la fiche de création et les CGV.</p>`;
+    ${sec("Pièces", dCur.ph.kbis ? "" : "Pas de Kbis sous la main ? Envoyez le dossier sans : l'app vous rappellera de l'ajouter.", photo("kbis", "Kbis de moins de 3 mois", false, true) + photo("autre", "Autre pièce (facultatif)", false, true))}
+    ${sec("Conditions générales de vente", "", `<div class="cgv" id="cCgv"><p class="hint">Chargement des CGV…</p></div>` + tog("cgvOk", "Le client a lu et accepte les conditions générales de vente *"))}
+    ${sec("Signature du client *", "Une seule signature vaut pour la fiche de création et les CGV.", `${f._resigner && !dCur.sig ? '<p class="hint warn">La fiche a changé après la signature : le client doit signer à nouveau.</p>' : ""}
+      ${champs(inp("sigNom", "Nom du signataire", { req: 1 }))}<p class="lab">Qualité *</p>${chips("qualite", CL.qualites)}<div class="sigw"><canvas id="cSig"></canvas><button type="button" id="cSigX">Effacer</button></div>`)}`;
 }
 function missing(n) {
   const f = F(), m = [], need = (c, t) => { if (!c) m.push(t); };
@@ -2420,8 +2402,8 @@ function recapHtml() {
       ["Responsable", f.responsable], ["Téléphone", [f.telFixe, f.telPort].filter(Boolean).join(", ")], ["E-mail", f.email]])}
     ${bloc(1, "Adresses et règlement", [["Livraison", f.livIdem ? "Adresse du magasin" : adresse(f.livAdresse, f.livCp, f.livVille)],
       ["Facturation", f.facIdem ? "Adresse du magasin" : f.facSociete + ", " + adresse(f.facAdresse, f.facCp, f.facVille)],
-      ["Règlement", f.mode], ["Conditions", CL.reglement.join(" ; ")], ["Titulaire", f.titulaire], ["IBAN", fmtIban(f.iban)], ["BIC", f.bic]])}
-    ${bloc(2, "Horaires et livraison", [["Ouverture", horTexte(f) || "Non renseignée"], ["Moment de livraison", (f.creneaux || []).join(", ")], ["Pas de livraison", (f.sansLiv || []).join(", ")], ["Consignes", (f.consignes || []).join(", ")],
+      ["Règlement", f.mode], ["Conditions", CL.reglement.join("\n")], ["Titulaire", f.titulaire], ["IBAN", fmtIban(f.iban)], ["BIC", f.bic]])}
+    ${bloc(2, "Horaires et livraison", [["Ouverture", horTexte(f).replace(/ ; /g, "\n") || "Non renseignée"], ["Moment de livraison", (f.creneaux || []).join(", ")], ["Pas de livraison", (f.sansLiv || []).join(", ")], ["Consignes", (f.consignes || []).join(", ")],
       ["Commentaire", f.commentaire], ["Réception", [f.recepNom, f.recepTel].filter(Boolean).join(", ")], ["Position", dCur.gps ? "Enregistrée" : ""]])}
     ${bloc(3, "E-mails et site", [["Alertes produits", f.mailQualite], ["SMS de crise", [f.nomCrise, f.smsCrise].filter(Boolean).join(", ")], ["Bons de livraison par e-mail", [f.mailExploit, f.mailCompta].filter(Boolean).join(", ")], ["Factures par RFE", f.idFacture],
       ["Catalogues", f.mailCata], ["Accès au e-commerce", f.ecommerce]])}`;
@@ -2439,10 +2421,19 @@ function askDelete(d) {
   $("dNo").focus({ preventScroll: true });
 }
 $("cDel").onclick = () => { if (dCur) askDelete(dCur); };
+// En-tête : le nom du client dès qu'il est connu, et l'étape en cours
+function drawNom() { $("cNom").textContent = F().enseigne || F().raison || "Nouveau client"; $("cEtape").textContent = `Étape ${dStep + 1} : ${CL.steps[dStep]}`; }
+// « Suivant » refusé : les champs vides sont marqués et le premier ramené à l'écran (sans ouvrir le clavier)
+function marquer() {
+  const l = [...$("cBody").querySelectorAll(".fl[data-req]")].filter(x => !x.querySelector("input").value.trim()).concat([...$("cBody").querySelectorAll("[data-need]")].filter(x => !dCur.ph[x.dataset.need]));
+  for (const x of l) x.classList.add("manque");
+  if (l.length) l.sort((a, b) => a.compareDocumentPosition(b) & 4 ? -1 : 1)[0].scrollIntoView({ block: "center" });
+}
 function drawStep() {
   if (!dCur) return; // écran quitté pendant la lecture d'une photo
   idFactureDefaut(F());
-  $("cSteps").innerHTML = CL.steps.map((s, i) => `<button type="button" data-step="${i}" class="${i === dStep ? "on" : i < dStep ? "done" : ""}"><b>${i + 1}</b><span>${s}</span></button>`).join("");
+  $("cSteps").innerHTML = CL.steps.map((s, i) => `<button type="button" data-step="${i}" class="${i === dStep ? "on" : i < dStep ? "done" : ""}"${i === dStep ? ' aria-current="step"' : ""} aria-label="Étape ${i + 1} : ${esc(s)}"><i><b>${i < dStep ? "✓" : i + 1}</b><span>${s}</span></i></button>`).join("");
+  drawNom();
   $("cBody").innerHTML = stepHtml(dStep);
   $("cPrev").classList.toggle("hidden", dStep === 0);
   $("cNext").textContent = dStep === SIGNATURE ? "Valider et envoyer" : dRetour ? "Revenir au récapitulatif" : dStep === RECAP ? "Le client confirme ›" : "Suivant ›";
@@ -2457,6 +2448,8 @@ $("cBody").addEventListener("input", e => {
   if (t.dataset.k) {
     if (t.type === "checkbox") return;
     f[t.dataset.k] = t.value;
+    if (t.value && t.closest(".manque")) t.closest(".manque").classList.remove("manque");
+    if (t.dataset.k === "raison" || t.dataset.k === "enseigne") drawNom();
     if (t.dataset.k === "iban") $("cIbanMsg").textContent = t.value ? (ibanOk(t.value) ? "✓ IBAN valide" : "IBAN incomplet ou incorrect") : "";
   }
   clearTimeout(dCur._t); dCur._t = setTimeout(dSave, 400);
@@ -2491,7 +2484,7 @@ $("cBody").addEventListener("click", async e => {
     return;
   }
   const x = e.target.closest("[data-phx]"); if (x) { delete dCur.ph[x.dataset.phx]; await dSave(); drawStep(); return; }
-  const s = e.target.closest("[data-same]"); if (s) { f[s.dataset.same] = f.email || ""; await dSave(); const i = $("cBody").querySelector(`[data-k="${s.dataset.same}"]`); if (i) i.value = f.email || ""; return; }
+  const s = e.target.closest("[data-same]"); if (s) { f[s.dataset.same] = f.email || ""; await dSave(); const i = $("cBody").querySelector(`[data-k="${s.dataset.same}"]`); if (i) { i.value = f.email || ""; i.closest(".fl").classList.remove("manque"); } return; }
   if (e.target.id === "cSiret") return siretLookup();
   if (e.target.id === "cGps") return gpsHere();
   if (e.target.id === "cSigX") { dCur.sig = ""; dSave(); initSig(); }
@@ -2500,7 +2493,7 @@ $("cSteps").onclick = e => { const b = e.target.closest("[data-step]"); if (!b |
 $("cPrev").onclick = () => { if (dStep > 0) { dRetour = false; dStep = dCur.step = dStep - 1; dSave(); drawStep(); } };
 $("cNext").onclick = async () => {
   const m = missing(dStep);
-  if (m.length) { $("cErr").textContent = "À compléter : " + m.join(", ") + "."; return; }
+  if (m.length) { $("cErr").textContent = "À compléter : " + m.join(", ") + "."; marquer(); return; }
   if (dStep < SIGNATURE) { dStep = dCur.step = dRetour ? RECAP : dStep + 1; dRetour = false; await dSave(); drawStep(); return; }
   for (let i = 0; i < RECAP; i++) if (missing(i).length) { dStep = dCur.step = i; drawStep(); $("cErr").textContent = "À compléter : " + missing(i).join(", ") + "."; return; }
   const d = dCur, site = d.f.site; d.status = "attente"; $("cDel").classList.add("hidden"); $("cClose").textContent = "‹ Retour"; d.validated = Date.now(); await dSave();
