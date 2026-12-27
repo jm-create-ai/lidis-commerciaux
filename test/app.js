@@ -1745,7 +1745,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.33";
+const APPV = "v2.34";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2222,7 +2222,7 @@ function startClient() {
   for (const b of $("mBody").querySelectorAll("[data-rep]")) b.onclick = () => { close(); const d = dossiers.find(d => d.id === b.dataset.rep); if (d) d.status === "attente" || d.status === "erreur" ? askSend(d) : br(d) && openClient(d); };
 }
 $("cClose").onclick = () => history.back();
-addEventListener("popstate", () => { if (!$("clientv").classList.contains("hidden")) closeClient(); });
+addEventListener("popstate", () => { if (!$("cgvv").classList.contains("hidden")) return fermerCgv(); if (!$("clientv").classList.contains("hidden")) closeClient(); });
 
 const F = () => dCur.f;
 const inp = (k, label, o = {}) => `<label class="fl${o.half ? " half" : ""}${o.cl ? " " + o.cl : ""}"${o.req ? " data-req" : ""}><span>${label}${o.req ? " *" : ""}</span><input data-k="${k}" value="${esc(F()[k] || "")}" ${o.type ? `type="${o.type}"` : ""} ${o.im ? `inputmode="${o.im}"` : ""} placeholder="${esc(o.ph || " ")}" autocomplete="off"></label>`;
@@ -2328,6 +2328,9 @@ function horAction(hc, val) {
   const el = [...$("cHor").querySelectorAll("[data-hc]")].find(b => b.dataset.hc === hc); if (el) el.focus({ preventScroll: true });
 }
 
+// Une seule case : l'acceptation des CGV et leur envoi avec le récapitulatif, à l'adresse affichée
+const cgvTexte = () => `J'ai lu et j'accepte les conditions générales de vente. Elles me seront envoyées avec le récapitulatif${mailOk(F().email) ? ` à <b>${esc(F().email.trim())}</b>` : " par e-mail"}.`;
+
 function stepHtml(n) {
   const f = F();
   if (n === 0) return `<h3>Le client</h3>
@@ -2361,7 +2364,8 @@ function stepHtml(n) {
   if (n === RECAP) return recapHtml();
   return `<h3>Pièces et signature</h3>
     ${sec("Pièces", dCur.ph.kbis ? "" : "Pas de Kbis sous la main ? Envoyez le dossier sans : l'app vous rappellera de l'ajouter.", photo("kbis", "Kbis de moins de 3 mois", false, true) + photo("autre", "Autre pièce (facultatif)", false, true))}
-    ${sec("Conditions générales de vente", "", `<div class="cgv" id="cCgv"><p class="hint">Chargement des CGV…</p></div>` + tog("cgvOk", "Le client a lu et accepte les conditions générales de vente *"))}
+    ${sec("Conditions générales de vente", "", `<div class="cgv" id="cCgv"><p class="hint">Chargement des CGV…</p></div><button type="button" class="wide" id="cCgvLire" disabled>Lire en plein écran</button>
+      ${champs(inp("email", "E-mail du client", { req: 1, type: "email" }))}${tog("cgvOk", `<span id="cCgvTxt">${cgvTexte()}</span> *`)}`)}
     ${sec("Signature du client *", "Une seule signature vaut pour la fiche de création et les CGV.", `${f._resigner && !dCur.sig ? '<p class="hint warn">La fiche a changé après la signature : le client doit signer à nouveau.</p>' : ""}
       ${champs(inp("sigNom", "Nom du signataire", { req: 1 }))}<p class="lab">Qualité *</p>${chips("qualite", CL.qualites)}<div class="sigw"><canvas id="cSig"></canvas><button type="button" id="cSigX">Effacer</button></div>`)}`;
 }
@@ -2388,7 +2392,7 @@ function missing(n) {
     for (const k of ["mailCompta", "mailCata"]) if (f[k] && !mailOk(f[k])) m.push("e-mail " + (k === "mailCompta" ? "bons de livraison (deuxième)" : "catalogues") + " valide");
     need(f.ecommerce, "accès au e-commerce LIDIS (oui ou non)");
   } else if (n === SIGNATURE) {
-    need(dCur.cgv && f.cgvOk, "acceptation des CGV"); need(f.sigNom, "nom du signataire"); need(f.qualite, "qualité du signataire"); need(dCur.sig, "signature");
+    need(mailOk(f.email), "e-mail du client valide"); need(dCur.cgv && f.cgvOk, "acceptation des CGV"); need(f.sigNom, "nom du signataire"); need(f.qualite, "qualité du signataire"); need(dCur.sig, "signature");
   }
   return m;
 }
@@ -2449,6 +2453,10 @@ $("cBody").addEventListener("input", e => {
     if (t.type === "checkbox") return;
     f[t.dataset.k] = t.value;
     if (t.value && t.closest(".manque")) t.closest(".manque").classList.remove("manque");
+    if (t.dataset.k === "email" && dStep === SIGNATURE) {
+      $("cCgvTxt").innerHTML = cgvTexte();
+      if (dCur.sig) { dCur.sig = ""; f._resigner = true; initSig(); $("cErr").textContent = "L'e-mail a changé après la signature : le client doit signer à nouveau."; }
+    }
     if (t.dataset.k === "raison" || t.dataset.k === "enseigne") drawNom();
     if (t.dataset.k === "iban") $("cIbanMsg").textContent = t.value ? (ibanOk(t.value) ? "✓ IBAN valide" : "IBAN incomplet ou incorrect") : "";
   }
@@ -2485,6 +2493,7 @@ $("cBody").addEventListener("click", async e => {
   }
   const x = e.target.closest("[data-phx]"); if (x) { delete dCur.ph[x.dataset.phx]; await dSave(); drawStep(); return; }
   const s = e.target.closest("[data-same]"); if (s) { f[s.dataset.same] = f.email || ""; await dSave(); const i = $("cBody").querySelector(`[data-k="${s.dataset.same}"]`); if (i) { i.value = f.email || ""; i.closest(".fl").classList.remove("manque"); } return; }
+  if (e.target.closest("#cCgvLire,#cCgv canvas")) return lireCgv();
   if (e.target.id === "cSiret") return siretLookup();
   if (e.target.id === "cGps") return gpsHere();
   if (e.target.id === "cSigX") { dCur.sig = ""; dSave(); initSig(); }
@@ -2552,17 +2561,55 @@ async function showCgv() {
   if (!c || !c.blob) { bloque(true); box.innerHTML = '<p class="hint warn">Les CGV ne sont pas encore dans la tablette : faites une mise à jour en Wi-Fi.</p>'; return; }
   try {
     const doc = await pdfFrom(c.blob, "bg"); box.innerHTML = "";
-    const w = Math.min(box.clientWidth || 700, 900);
+    const w = Math.min(box.clientWidth || 700, 900), dpr = devicePixelRatio || 1;
     for (let i = 1; i <= doc.numPages; i++) {
-      const pg = await doc.getPage(i), v0 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: w * (devicePixelRatio || 1) / v0.width });
+      const pg = await doc.getPage(i), v0 = pg.getViewport({ scale: 1 }), fit = w * dpr / v0.width;
+      // Assez fin pour rester net en zoomant, sans dépasser la mémoire d'un téléphone (12 millions de points en tout)
+      const v = pg.getViewport({ scale: Math.max(fit, Math.min(fit * 3, Math.sqrt(12e6 / doc.numPages / (v0.width * v0.height)))) });
       const cv = document.createElement("canvas"); cv.width = v.width; cv.height = v.height; cv.style.width = "100%";
       await pg.render({ canvasContext: cv.getContext("2d"), viewport: v }).promise; box.appendChild(cv);
     }
     doc.destroy();
     if (!box.isConnected) return;
     if (d.f.cgvOk && (!d.cgv || d.cgv.sha256 !== c.sha256)) bloque(true); // CGV remplacées depuis l'acceptation : à accepter à nouveau
-    cgvVues = { id: c.id, name: c.name, sha256: c.sha256 }; bloque(false);
+    cgvVues = { id: c.id, name: c.name, sha256: c.sha256 }; bloque(false); $("cCgvLire").disabled = false;
   } catch (e) { if (!box.isConnected) return; bloque(true); box.innerHTML = '<p class="hint warn">CGV illisibles sur cet appareil.</p>'; reportError("CGV", e); }
+}
+/* CGV en plein écran : zoom à deux doigts, boutons − et +, double touche. Seule la page des CGV bouge.
+   Les pages affichées sous la case sont déplacées ici, puis remises à leur place. */
+let cgvZ = 1;
+function lireCgv() {
+  if ($("cCgvLire").disabled) return;
+  $("cgvPg").append(...$("cCgv").querySelectorAll("canvas"));
+  $("cgvv").classList.remove("hidden"); history.pushState({ c: 2 }, ""); cgvZ = 1; $("cgvPg").style.width = "100%"; $("cgvBox").scrollTo(0, 0); cgvBtns(); $("cgvClose").focus({ preventScroll: true });
+}
+function fermerCgv() { $("cgvv").classList.add("hidden"); if ($("cCgv")) { $("cCgv").append(...$("cgvPg").children); $("cCgvLire").focus({ preventScroll: true }); } else $("cgvPg").innerHTML = ""; }
+const cgvBtns = () => { $("cgvOut").disabled = cgvZ <= 1; $("cgvIn").disabled = cgvZ >= 5; };
+// Zoom autour d'un point de l'écran (par défaut le milieu), qui reste sous les doigts
+function cgvZoom(z, x, y) {
+  const b = $("cgvBox"), n = Math.max(1, Math.min(5, z)), k = n / cgvZ;
+  if (x === undefined) { x = b.clientWidth / 2; y = b.clientHeight / 2; }
+  const l = (b.scrollLeft + x) * k - x, t = (b.scrollTop + y) * k - y;
+  cgvZ = n; $("cgvPg").style.width = n * 100 + "%"; b.scrollLeft = l; b.scrollTop = t; cgvBtns();
+}
+$("cgvClose").onclick = () => history.back();
+$("cgvIn").onclick = () => cgvZoom(cgvZ * 1.4);
+$("cgvOut").onclick = () => cgvZoom(cgvZ / 1.4);
+{
+  const b = $("cgvBox"), ecart = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); let p = null, tap = 0, txy = null, bouge = false;
+  b.addEventListener("touchstart", e => { bouge = e.touches.length > 1; if (e.touches.length === 2) { p = { d: ecart(e.touches), z: cgvZ }; e.preventDefault(); } }, { passive: false });
+  b.addEventListener("touchmove", e => {
+    bouge = true; if (!p || e.touches.length !== 2) return;
+    e.preventDefault(); const r = b.getBoundingClientRect(), [u, v] = e.touches;
+    cgvZoom(p.z * ecart(e.touches) / p.d, (u.clientX + v.clientX) / 2 - r.left, (u.clientY + v.clientY) / 2 - r.top);
+  }, { passive: false });
+  b.addEventListener("touchend", e => {
+    if (e.touches.length < 2 && p) { p = null; return; }
+    if (bouge || !e.changedTouches.length) return;
+    const t = e.changedTouches[0], r = b.getBoundingClientRect(), x = t.clientX - r.left, y = t.clientY - r.top, n = Date.now();
+    if (n - tap < 320 && txy && Math.hypot(x - txy[0], y - txy[1]) < 40) { cgvZoom(cgvZ > 1.2 ? 1 : 2.5, x, y); tap = 0; } else { tap = n; txy = [x, y]; }
+  });
+  for (const ev of ["gesturestart", "gesturechange"]) document.addEventListener(ev, e => { if (!$("cgvv").classList.contains("hidden")) e.preventDefault(); }, { passive: false }); // iPhone : pas de zoom de tout l'écran
 }
 // Signature au doigt
 function initSig() {
