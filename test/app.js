@@ -92,10 +92,17 @@ function loadGis() {
     document.head.appendChild(s);
   });
 }
+const jetonOk = () => !!token && tokenExp > Date.now() + 60000;
+const gisPret = () => !!(window.google && google.accounts && google.accounts.oauth2);
+// Le script Google est chargé d'avance : sur iPhone, la fenêtre de connexion ne s'ouvre que si elle est
+// demandée directement par le toucher, sans aucune attente entre les deux.
+const prepareJeton = () => { if (!jetonOk() && !gisPret() && navigator.onLine) loadGis().catch(() => {}); };
+// Google ne reconnaît plus la session : on l'oublie, le prochain essai redemande la connexion
+function jetonRefuse() { token = null; tokenExp = 0; try { SS.del("tok"); } catch (e) {} prepareJeton(); throw Object.assign(new Error("Votre connexion Google a expiré."), { connexion: true }); }
 async function getToken() {
   if (token && tokenExp > Date.now() + 60000) return token;
   if (!C.clientId) throw new Error("App non configurée : l'ID client Google manque dans config.js.");
-  await loadGis();
+  if (!gisPret()) await loadGis();
   return new Promise((ok, ko) => {
     const client = google.accounts.oauth2.initTokenClient({
       client_id: C.clientId, scope: SCOPE, hd: (C.invites || []).length ? undefined : C.domain, login_hint: ls.get("email") || undefined,
@@ -105,7 +112,7 @@ async function getToken() {
         try { SS.set("tok", JSON.stringify({ v: token, exp: tokenExp })); } catch (e) {}
         ok(token);
       },
-      error_callback: e => ko(new Error(e && e.type === "popup_closed" ? "Connexion annulée." : "Connexion impossible."))
+      error_callback: e => { const t = e && e.type; reportError("Connexion Google", t || "inconnue"); ko(Object.assign(new Error(t === "popup_closed" ? "Connexion annulée." : "La fenêtre de connexion Google ne s'est pas ouverte."), { connexion: true })); }
     });
     client.requestAccessToken({ prompt: ls.get("email") ? "" : undefined });
   });
@@ -1745,7 +1752,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.34";
+const APPV = "v2.35";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2063,12 +2070,13 @@ $("dossiers").onclick = e => {
   openClient(d);
 };
 function askSend(d) {
+  prepareJeton();
   $("mt").textContent = d.f.raison || "Dossier client";
-  $("mBody").innerHTML = `<p>${d.status === "erreur" ? `L'envoi n'a pas abouti${d.err ? " (" + esc(d.err) + ")" : ""}.` : "Ce dossier est complet et attend du réseau pour partir."}</p>
+  $("mBody").innerHTML = `<p>${d.status === "erreur" ? d.errCo ? "La connexion à Google est à refaire : elle sera demandée à l'envoi." : `L'envoi n'a pas abouti${d.err ? " (" + esc(d.err.replace(/\.$/, "")) + ")" : ""}.` : "Ce dossier est complet et attend du réseau pour partir."}</p>
     <div class="mrow"><button class="primary" id="dSendNow">Envoyer maintenant</button><button id="dEdit">Modifier</button></div><p class="shmsg" id="dMsg"></p>`;
   $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
   $("ok").textContent = "Fermer"; $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
-  $("dSendNow").onclick = async () => { $("dMsg").textContent = "Envoi…"; const r = await sendDossier(d, true); $("dMsg").textContent = r ? "Dossier envoyé." : "Envoi impossible : " + (d.err || "pas de réseau") + "."; };
+  $("dSendNow").onclick = async () => { $("dMsg").textContent = "Envoi…"; const r = await sendDossier(d, true); $("dMsg").textContent = r ? "Dossier envoyé." : "Envoi impossible : " + (d.err || "pas de réseau").replace(/\.$/, "") + "."; };
   $("dEdit").onclick = () => { $("ok").onclick(); d.status = "brouillon"; dSave(); openClient(d); };
 }
 
@@ -2166,7 +2174,8 @@ async function sendKbis(d, interactive) {
     const envoye = d.ph.kbis;
     const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token: tok, action: "kbis", id: d.id, piece: envoye }) });
     const j = await r.json();
-    if (!j || !j.ok) throw new Error(j && j.error === "auth" ? "session expirée" : (j && j.error) || "réponse invalide");
+    if (j && j.error === "auth") jetonRefuse();
+    if (!j || !j.ok) throw new Error((j && j.error) || "réponse invalide");
     if (!j.kbis) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
     if (d.ph.kbis !== envoye) { d.kbis.st = "attente"; return false; } // photo reprise pendant l'envoi
     kbisFini(d); track("client", null, "Kbis ajouté");
@@ -2187,7 +2196,7 @@ function dossiersPerdus() {
 function openClient(d) {
   dCur = d || dNew(); if (!d) dossiers.push(dCur);
   dStep = Math.min(dCur.step || 0, SIGNATURE); dRetour = false; $("cNext").onclick = nextHandler;
-  $("clientv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ c: 1 }, "");
+  $("clientv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ c: 1 }, ""); prepareJeton();
   drawStep(); track("client", null, d ? "reprise" : "nouveau");
 }
 // Quelque chose a-t-il été saisi ? (sinon, quitter ne laisse pas de brouillon vide)
@@ -2443,7 +2452,7 @@ function drawStep() {
   $("cNext").textContent = dStep === SIGNATURE ? "Valider et envoyer" : dRetour ? "Revenir au récapitulatif" : dStep === RECAP ? "Le client confirme ›" : "Suivant ›";
   $("cDel").classList.toggle("hidden", dCur.status !== "brouillon"); $("cClose").textContent = "Enregistrer et quitter";
   $("cErr").textContent = ""; $("cBody").scrollTop = 0; $("clientv").querySelector(".cbody").scrollTop = 0;
-  if (dStep === SIGNATURE) { showCgv(); initSig(); }
+  if (dStep === SIGNATURE) { showCgv(); initSig(); prepareJeton(); }
 }
 // Saisie : enregistrée à chaque frappe
 $("cBody").addEventListener("input", e => {
@@ -2505,17 +2514,27 @@ $("cNext").onclick = async () => {
   if (m.length) { $("cErr").textContent = "À compléter : " + m.join(", ") + "."; marquer(); return; }
   if (dStep < SIGNATURE) { dStep = dCur.step = dRetour ? RECAP : dStep + 1; dRetour = false; await dSave(); drawStep(); return; }
   for (let i = 0; i < RECAP; i++) if (missing(i).length) { dStep = dCur.step = i; drawStep(); $("cErr").textContent = "À compléter : " + missing(i).join(", ") + "."; return; }
-  const d = dCur, site = d.f.site; d.status = "attente"; $("cDel").classList.add("hidden"); $("cClose").textContent = "‹ Retour"; d.validated = Date.now(); await dSave();
+  const d = dCur, site = d.f.site; d.status = "attente"; $("cDel").classList.add("hidden"); $("cClose").textContent = "‹ Retour"; d.validated = Date.now();
+  // Rien d'autre avant sendDossier : la connexion Google doit partir de ce toucher (voir prepareJeton)
+  const enreg = dSave(), envoi = sendDossier(d, true);
   $("cNext").disabled = true; $("cErr").textContent = "Envoi du dossier…";
-  const sent = await sendDossier(d, true);
+  try { await enreg; } catch (e) { reportError("Dossier client", e); }
+  envoiFini(d, site, await envoi);
+};
+// Fin de l'envoi : réussi, à refaire (connexion Google ou erreur), ou sans réseau
+function envoiFini(d, site, sent) {
+  if (dCur !== d) return; // écran quitté pendant l'envoi
   $("cNext").disabled = false;
   $("cBody").innerHTML = sent
     ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti au site de ${esc(site)}.</li><li>La fiche livraison est partie au dépôt de ${esc(site)}.</li>${d.clientMail ? `<li>Le client reçoit par e-mail ${d.clientMail}.</li>` : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
       ${kbisOuvert(d) ? `<div class="kbis"><p><b>Il manque le Kbis</b><small>Ajoutez-le dès que vous l'avez, depuis « Mes dossiers clients ». L'app vous le rappellera.</small></p><div><button type="button" class="primary" id="cKbisMail">Le demander au client par e-mail</button></div></div>` : ""}`
-    : `<div class="done"><h3>Dossier enregistré, en attente d'envoi</h3><p>${esc(d.err ? "L'envoi n'a pas abouti (" + d.err + ")." : "Pas de réseau pour l'instant.")}</p><p class="hint">Il partira tout seul à la prochaine mise à jour avec du réseau. Vous le retrouvez dans « Mes dossiers clients ».</p></div>`;
+    : d.err && navigator.onLine
+    ? `<div class="done att"><h3>Le dossier n'est pas encore parti</h3><p>${d.errCo ? "La connexion à Google est à refaire. Touchez le bouton : le dossier partira juste après." : "L'envoi n'a pas abouti : " + esc(d.err.replace(/\.$/, "")) + "."}</p><button type="button" class="primary wide" id="cRenvoi">${d.errCo ? "Se reconnecter et envoyer" : "Réessayer l'envoi"}</button><p class="hint" style="margin:12px 0 0">Tout est enregistré sur l'appareil. Vous pouvez aussi l'envoyer plus tard, depuis « Création client ».</p></div>`
+    : `<div class="done att"><h3>Dossier enregistré, en attente d'envoi</h3><p>Pas de réseau pour l'instant.</p><p class="hint">Il partira à la prochaine mise à jour avec du réseau. Vous le retrouvez dans « Création client ».</p></div>`;
+  if ($("cRenvoi")) $("cRenvoi").onclick = async () => { const envoi = sendDossier(d, true); $("cRenvoi").disabled = true; $("cRenvoi").textContent = "Envoi…"; envoiFini(d, site, await envoi); };
   if ($("cKbisMail")) $("cKbisMail").onclick = () => kbisMail(d);
   $("cErr").textContent = ""; $("cPrev").classList.add("hidden"); $("cNext").textContent = "Terminer"; $("cNext").onclick = () => { $("cNext").onclick = nextHandler; history.back(); };
-};
+}
 const nextHandler = $("cNext").onclick;
 
 // SIRET : annuaire officiel des entreprises (API publique, sans clé)
@@ -2639,18 +2658,19 @@ async function sendDossier(d, interactive) {
       cgv: d.cgv || null, reglement: CL.reglement, appv: APPV };
     const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token: tok, action: "dossier", dossier: payload }) });
     const j = await r.json();
-    if (!j || !j.ok) throw new Error(j && j.error === "auth" ? "session expirée" : (j && j.error) || "réponse invalide");
+    if (j && j.error === "auth") jetonRefuse();
+    if (!j || !j.ok) throw new Error((j && j.error) || "réponse invalide");
     if (!j.folder) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
     // Envoyé : on ne garde que le résumé, jamais les pièces, photos ni signature (et l'e-mail du client tant que son Kbis manque, pour le lui demander)
     const sansKbis = !payload.ph.kbis;
-    Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", folder: j.folder || "", clientMail: j.recap ? "son récapitulatif et les CGV signées" : j.client ? "les CGV et son acceptation signée" : "", sante: j.sante || "" });
+    Object.assign(d, { status: "envoye", sentAt: Date.now(), ph: {}, sig: "", gps: null, err: "", errCo: false, folder: j.folder || "", clientMail: j.recap ? "son récapitulatif et les CGV signées" : j.client ? "les CGV et son acceptation signée" : "", sante: j.sante || "" });
     delete d.cgv; delete d.cgvMail; // cgvMail : ancien envoi des CGV à l'étape 1 (v2.10 à v2.24)
     d.f = { raison: d.f.raison, ville: d.f.ville, siret: d.f.siret, ...(sansKbis ? { email: d.f.email } : {}) };
     if (sansKbis) d.kbis = { st: "du", at: Date.now() };
     track("client", null, "envoyé");
     return true;
   } catch (e) {
-    d.status = "erreur"; d.err = /action inconnue|dossier/i.test(e.message || "") ? "script de suivi à mettre à jour" : e.message || "erreur"; reportError("Dossier client", e);
+    d.status = "erreur"; d.errCo = !!e.connexion; d.err = /action inconnue|dossier/i.test(e.message || "") ? "script de suivi à mettre à jour" : e.message || "erreur"; reportError("Dossier client", e);
     return false;
   } finally { d._sending = false; await dSave(); renderDossiers(); }
 }
@@ -2667,7 +2687,8 @@ async function loadCgv(all) {
   const blob = await adminBlob(f), h = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
   await put("meta", "cgv", { key, id: f.id, name: f.name, blob, sha256: [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("") });
 }
-addEventListener("online", () => sendPending());
+addEventListener("online", () => { prepareJeton(); sendPending(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") prepareJeton(); });
 
 (async () => {
   if ("serviceWorker" in navigator) {
@@ -2690,7 +2711,7 @@ addEventListener("online", () => sendPending());
   have = new Set(await keys("files")); await loadThumbs();
   $("state").textContent = stateText();
   if (!index.length) { showHello(); if (!C.clientId) $("helloMsg").textContent = "App non configurée : l'ID client Google manque."; return; }
-  showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack(); syncComptes();
+  prepareJeton(); showMain(); render(); track("ouverture"); maybeNews(true); checkPrompt(); flushTrack(); syncComptes();
   setTimeout(background, 4000); // reprend les tâches de fond interrompues (aperçus, premières pages, index)
 })();
 })();
