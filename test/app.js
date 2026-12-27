@@ -1745,7 +1745,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.31";
+const APPV = "v2.32";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2210,16 +2210,16 @@ const dEtape = d => Math.min(d.step || 0, SIGNATURE) + 1;
 let dDireT; function dDire(html) { const b = $("cDit"); b.innerHTML = html; b.classList.remove("hidden"); clearTimeout(dDireT); dDireT = setTimeout(() => b.classList.add("hidden"), 7000); }
 // « Création client » : s'il y a des dossiers à terminer, on propose d'abord de les reprendre
 function startClient() {
-  const l = dossiers.filter(d => d.status === "brouillon").sort((a, b) => b.updated - a.updated);
+  const l = dossiers.filter(d => d.status !== "envoye").sort((a, b) => b.updated - a.updated), br = d => d.status === "brouillon"; // comme le compte affiché sur l'accueil
   $("cDit").classList.add("hidden");
   if (!l.length) return openClient(null);
   $("mt").textContent = "Création client";
-  $("mBody").innerHTML = `<p>${l.length > 1 ? "Ces dossiers sont à terminer." : "Un dossier est à terminer."}</p><div class="dossiers">${l.map(d => `<button type="button" class="dos" data-rep="${esc(d.id)}"><span><b>${esc(d.f.raison || d.f.enseigne || "Nouveau client")}</b><small>Étape ${dEtape(d)} sur ${CL.steps.length} : ${esc(CL.steps[dEtape(d) - 1])}</small></span><em class="st draft">Reprendre</em></button>`).join("")}</div>
+  $("mBody").innerHTML = `<p>${l.length > 1 ? "Ces dossiers sont à terminer." : "Un dossier est à terminer."}</p><div class="dossiers">${l.map(d => `<button type="button" class="dos" data-rep="${esc(d.id)}"><span><b>${esc(d.f.raison || d.f.enseigne || "Nouveau client")}</b><small>${br(d) ? `Étape ${dEtape(d)} sur ${CL.steps.length} : ${esc(CL.steps[dEtape(d) - 1])}` : esc(statusLabel(d)[0])}</small></span><em class="st ${br(d) ? "draft" : statusLabel(d)[1]}">${br(d) ? "Reprendre" : "Ouvrir"}</em></button>`).join("")}</div>
     <button type="button" class="wide" id="dNeuf" style="margin:12px 0">Nouveau client</button>`;
   const close = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
   $("ok").textContent = "Fermer"; $("ok").onclick = close; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
   $("dNeuf").onclick = () => { close(); openClient(null); };
-  for (const b of $("mBody").querySelectorAll("[data-rep]")) b.onclick = () => { close(); openClient(dossiers.find(d => d.id === b.dataset.rep)); };
+  for (const b of $("mBody").querySelectorAll("[data-rep]")) b.onclick = () => { close(); const d = dossiers.find(d => d.id === b.dataset.rep); if (d) d.status === "attente" || d.status === "erreur" ? askSend(d) : br(d) && openClient(d); };
 }
 $("cClose").onclick = () => history.back();
 addEventListener("popstate", () => { if (!$("clientv").classList.contains("hidden")) closeClient(); });
