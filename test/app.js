@@ -1745,7 +1745,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.25";
+const APPV = "v2.26";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1999,6 +1999,14 @@ const statusLabel = d => ({ brouillon: ["À terminer", "draft"], attente: ["En a
 const digits = s => String(s || "").replace(/\D/g, "");
 function luhn(n) { let s = 0; for (let i = 0; i < n.length; i++) { let d = +n[n.length - 1 - i]; if (i % 2) { d *= 2; if (d > 9) d -= 9; } s += d; } return s % 10 === 0; }
 const siretOk = s => { const d = digits(s); return d.length === 14 && (luhn(d) || d.startsWith("356000000")); };
+/* Adresse de facturation électronique (réforme) : SIREN, SIREN_SIRET, SIREN_SIRET_CodeRoutage ou SIREN_Suffixe
+   (formats de l'annuaire officiel, portail Chorus Pro). Vide : le SIREN du client, tenu à jour tant que personne ne l'a changé. */
+const idFactureNet = s => { const v = String(s || "").replace(/\s/g, "").replace(/^0225:/, ""); return /^\d{14}$/.test(v) ? v.slice(0, 9) + "_" + v : v; };
+const idFactureOk = s => { const v = idFactureNet(s), t = v.match(/^\d{9}_(\d{14})(_|$)/); return /^\d{9}(_[^\s_]+){0,2}$/.test(v) && luhn(v.slice(0, 9)) && (!t || t[1].startsWith(v.slice(0, 9))); };
+function idFactureDefaut(f) {
+  const siren = siretOk(f.siret) ? digits(f.siret).slice(0, 9) : "";
+  if (siren && (!String(f.idFacture || "").trim() || f.idFacture === f._idAuto)) f.idFacture = f._idAuto = siren;
+}
 const tvaFrom = siren => { const n = +siren; return "FR" + String((12 + 3 * (n % 97)) % 97).padStart(2, "0") + siren; };
 function ibanOk(s) {
   const v = String(s || "").replace(/\s/g, "").toUpperCase();
@@ -2210,8 +2218,7 @@ function stepHtml(n) {
     <h4>Activité *</h4>${chips("activite", CL.activites)}${inp("enseigne", "Enseigne" + (f.activite === "GMS" ? " (obligatoire pour une GMS)" : ""), { req: f.activite === "GMS" })}
     ${inp("telFixe", "Téléphone fixe", { type: "tel", half: 1 })}${inp("telPort", "Portable", { type: "tel", half: 1 })}
     ${inp("email", "E-mail principal", { req: 1, type: "email" })}
-    <p class="hint">Le client y recevra le récapitulatif de son ouverture de compte et les CGV signées.</p>
-    ${inp("idFacture", "Adresse de facturation électronique (si connue)", { ph: "Identifiant de réception des factures électroniques" })}`;
+    <p class="hint">Le client y recevra le récapitulatif de son ouverture de compte et les CGV signées.</p>`;
   if (n === 1) return `<h3>Adresses et règlement</h3>
     ${tog("livIdem", "Livraison à l'adresse du magasin")}${f.livIdem ? "" : adr("liv", "Adresse de livraison")}
     ${tog("facIdem", "Facturation à l'adresse du magasin")}${f.facIdem ? "" : `<h4>Facturation</h4>${inp("facSociete", "Nom de société (pour la facture)", { req: 1, ph: "S'il diffère du magasin ou de l'enseigne" })}` + adr("fac", "Adresse de facturation")}
@@ -2237,7 +2244,9 @@ function stepHtml(n) {
     <h4>1. Alertes produits et retraits (DGCCRF)</h4>
     <div class="row">${inp("mailQualite", "E-mail qualité", { req: 1, type: "email" })}${same("mailQualite")}</div>
     ${inp("smsCrise", "Portable pour SMS de crise", { req: 1, type: "tel", half: 1 })}${inp("nomCrise", "Nom du responsable", { req: 1, half: 1 })}
-    <h4>2. Factures par e-mail</h4>
+    <h4>2. Factures</h4>
+    ${inp("idFacture", "Adresse de facturation électronique")}
+    <p class="hint">Remplie avec le SIREN. À compléter si le client a une adresse plus précise : SIREN_SIRET, SIREN_SIRET_code de routage ou SIREN_suffixe.${f.facIdem ? "" : ` <b>Les factures sont au nom de ${esc(f.facSociete || "une autre société")} : si son SIREN est différent, indiquez-le ici.</b>`}</p>
     <div class="row">${inp("mailExploit", "E-mail d'exploitation", { req: 1, type: "email" })}${same("mailExploit")}</div>
     <div class="row">${inp("mailCompta", "E-mail de comptabilité", { type: "email" })}${same("mailCompta")}</div>
     <h4>3. Catalogues et nouveautés</h4>
@@ -2274,6 +2283,7 @@ function missing(n) {
   } else if (n === 3) {
     need(mailOk(f.mailQualite), "e-mail qualité"); need(telOk(f.smsCrise), "portable SMS de crise"); need(f.nomCrise, "nom du responsable crise");
     need(mailOk(f.mailExploit), "e-mail d'exploitation");
+    need(idFactureOk(f.idFacture), "adresse de facturation électronique valide (SIREN à 9 chiffres, seul ou suivi de « _ » et d'un complément)");
     for (const k of ["mailCompta", "mailCata"]) if (f[k] && !mailOk(f[k])) m.push("e-mail " + (k === "mailCompta" ? "de comptabilité" : "catalogues") + " valide");
     need(f.ecommerce, "accès au e-commerce LIDIS (oui ou non)");
   } else if (n === SIGNATURE) {
@@ -2289,13 +2299,13 @@ function recapHtml() {
   const horaires = CL.jours.filter(j => (f.horaires || {})[j]).map(j => j + " " + f.horaires[j]).join(", ");
   return `<h3>Récapitulatif</h3><p class="hint">À relire avec le client avant sa signature.</p>
     ${bloc(0, "Client", [["Site LIDIS", f.site], ["Société", f.raison], ["Enseigne", f.enseigne], ["SIRET", f.siret], ["N° TVA", f.tva], ["Activité", f.activite], ["Adresse", adresse(f.adresse, f.cp, f.ville)],
-      ["Responsable", f.responsable], ["Téléphone", [f.telFixe, f.telPort].filter(Boolean).join(", ")], ["E-mail", f.email], ["Facturation électronique", f.idFacture]])}
+      ["Responsable", f.responsable], ["Téléphone", [f.telFixe, f.telPort].filter(Boolean).join(", ")], ["E-mail", f.email]])}
     ${bloc(1, "Adresses et règlement", [["Livraison", f.livIdem ? "Adresse du magasin" : adresse(f.livAdresse, f.livCp, f.livVille)],
       ["Facturation", f.facIdem ? "Adresse du magasin" : f.facSociete + ", " + adresse(f.facAdresse, f.facCp, f.facVille)], ["Horaires", horaires || "Non renseignés"],
       ["Règlement", f.mode], ["Conditions", CL.reglement.join(" ; ")], ["Titulaire", f.titulaire], ["IBAN", fmtIban(f.iban)], ["BIC", f.bic]])}
     ${bloc(2, "Livraison", [["Créneaux", (f.creneaux || []).join(", ")], ["Pas de livraison", (f.sansLiv || []).join(", ")], ["Consignes", (f.consignes || []).join(", ")],
       ["Commentaire", f.commentaire], ["Réception", [f.recepNom, f.recepTel].filter(Boolean).join(", ")], ["Position", dCur.gps ? "Enregistrée" : ""]])}
-    ${bloc(3, "E-mails et site", [["Alertes produits", f.mailQualite], ["SMS de crise", [f.nomCrise, f.smsCrise].filter(Boolean).join(", ")], ["Factures", [f.mailExploit, f.mailCompta].filter(Boolean).join(", ")],
+    ${bloc(3, "E-mails et site", [["Alertes produits", f.mailQualite], ["SMS de crise", [f.nomCrise, f.smsCrise].filter(Boolean).join(", ")], ["Factures", [f.mailExploit, f.mailCompta].filter(Boolean).join(", ")], ["Facturation électronique", f.idFacture],
       ["Catalogues", f.mailCata], ["Accès au e-commerce", f.ecommerce]])}`;
 }
 // Une réponse modifiée après la signature : ce que le client a signé n'est plus la fiche, il doit signer à nouveau
@@ -2312,6 +2322,7 @@ function askDelete(d) {
 }
 $("cDel").onclick = () => { if (dCur) askDelete(dCur); };
 function drawStep() {
+  idFactureDefaut(F());
   $("cSteps").innerHTML = CL.steps.map((s, i) => `<button type="button" data-step="${i}" class="${i === dStep ? "on" : i < dStep ? "done" : ""}"><b>${i + 1}</b><span>${s}</span></button>`).join("");
   $("cBody").innerHTML = stepHtml(dStep);
   $("cPrev").classList.toggle("hidden", dStep === 0);
@@ -2337,6 +2348,7 @@ $("cBody").addEventListener("change", async e => {
     if (t.dataset.k === "cgvOk") dCur.cgv = t.checked ? cgvVues : null; // la version exacte que le client a eue sous les yeux
     await dSave(); if (t.dataset.k === "livIdem" || t.dataset.k === "facIdem") drawStep(); return; }
   if (t.dataset.k === "iban" && ibanOk(t.value)) { f.iban = fmtIban(t.value); t.value = f.iban; dSave(); }
+  if (t.dataset.k === "idFacture") { f.idFacture = idFactureNet(t.value); idFactureDefaut(f); t.value = f.idFacture || ""; dSave(); }
   if (t.dataset.k === "siret") { f.siret = digits(t.value); t.value = f.siret; dSave(); }
   if (t.dataset.ph && t.files && t.files[0]) {
     try { dCur.ph[t.dataset.ph] = await readPhoto(t.files[0]); await dSave(); drawStep(); }
