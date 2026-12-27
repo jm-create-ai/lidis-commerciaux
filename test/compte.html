@@ -49,7 +49,7 @@ button:disabled{opacity:.6}:focus-visible{outline:3px solid #f3b509;outline-offs
     const alerte = /^⚠/.test(j.sante || "");
     m.innerHTML = `<h1>${esc(j.raison)}</h1><p class="sub">Dossier de ${esc(j.commercial)}</p>
       ${alerte ? `<p class="alerte">${esc(j.sante)}</p>` : ""}
-      <dl>${ligne("Ville", j.ville)}${ligne("SIRET", j.siret)}${ligne("Site", j.site)}${ligne("Kbis", j.kbis)}${alerte ? "" : ligne("Entreprise", j.sante)}${ligne("Code client", j.code)}</dl>
+      <dl>${ligne("Ville", j.ville)}${ligne("SIRET", j.siret)}${ligne("Entrepôt LIDIS", j.site)}${ligne("Kbis", j.kbis)}${alerte ? "" : ligne("Entreprise", j.sante)}${ligne("Code client", j.code)}</dl>
       <form id="f"><label for="c">${j.code ? "Corriger le code client" : "Code client créé dans l'ERP"}</label>
       <input id="c" required maxlength="20" autocomplete="off" value="${esc(j.code)}"><button>${j.code ? "Corriger et prévenir le commercial" : "Compte ouvert : prévenir le commercial"}</button></form>
       <p class="msg" id="r" role="status"></p>`;
