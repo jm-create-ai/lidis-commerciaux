@@ -213,7 +213,7 @@ async function sync() {
     else ls.set("tarifState", "T6 : aucun fichier « tarif » trouvé.");
     showStockBtn();
     // CGV pour la création client (version de test), puis envoi des dossiers en attente
-    if (TEST) { try { await loadCgv(all); } catch (e) { reportError("CGV", e); } sendPending(); }
+    try { await loadCgv(all); } catch (e) { reportError("CGV", e); } sendPending();
     // Ce qui a changé
     const old = new Map(index.map(f => [f.id, f])), stored = new Set(await keys("files"));
     const todo = docs.filter(f => !stored.has(f.id) || !old.has(f.id) || old.get(f.id).md5 !== f.md5);
@@ -544,18 +544,18 @@ const trait = d => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" s
 const plur = (n, un, des) => n > 1 ? `${n} ${des}` : `${n} ${un}`;
 const MENUS = [
   { id: "catalogues", cls: "main", titre: "Catalogues", sous: () => plur(index.filter(shown).length, "document", "documents"), ouvre: () => goCat() },
-  { id: "client", titre: "Création client", icone: trait('<circle cx="19" cy="15" r="8"/><path d="M5 41c0-8 6-13 14-13 4 0 7 1 9 3M37 27v14M30 34h14"/>'),
-    pastille: () => kbisDus().length, pasLib: ["Kbis à ajouter", "Kbis à ajouter"],
-    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length, k = kbisDus().length; return [n ? plur(n, "dossier en cours", "dossiers en cours") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean).join(", ") || "Remplir un dossier chez le client"; }, ouvre: () => startClient() },
+  { id: "news", titre: "Nouveautés", icone: trait('<path d="M12 34V21a12 12 0 0 1 24 0v13l4 4H8zM20 43h8"/>'),
+    pastille: () => newsUnseen(),
+    sous: () => { const n = newsDocs().length, r = retoursFor(false).length; return [n ? plur(n, "document", "documents") : "", r ? plur(r, "retour en stock", "retours en stock") : ""].filter(Boolean).join(", ") || "Rien de nouveau cette semaine"; }, ouvre: () => showNews() },
   { id: "stock", titre: "Stock & DDM", icone: trait('<path d="M6 15 24 6l18 9v19l-18 9-18-9zM6 15l18 9 18-9M24 24v19"/>'),
     sous: () => "Stock du " + new Date(stock.at).toLocaleDateString("fr-FR"), ouvre: () => openStock(), voir: () => !!stock },
   { id: "encours", titre: "Encours clients", icone: trait('<path d="M10 5h20l8 8v30H10zM30 5v8h8M31 22a8 8 0 1 0 0 11M15 26h11M15 30h11"/>'),
     sous: () => "Maquette, clients fictifs", ouvre: () => openEnc(), voir: () => TEST },
   { id: "liens", titre: "Envoyer des liens", icone: trait('<path d="M43 5 21 27M43 5 29 43l-8-16-16-8z"/>'),
     sous: () => "Catalogues en ligne pour un client", ouvre: () => linksMenu(), voir: () => linkDocs().length > 0 },
-  { id: "news", titre: "Nouveautés", icone: trait('<path d="M12 34V21a12 12 0 0 1 24 0v13l4 4H8zM20 43h8"/>'),
-    pastille: () => newsUnseen(),
-    sous: () => { const n = newsDocs().length, r = retoursFor(false).length; return [n ? plur(n, "document", "documents") : "", r ? plur(r, "retour en stock", "retours en stock") : ""].filter(Boolean).join(", ") || "Rien de nouveau cette semaine"; }, ouvre: () => showNews() }
+  { id: "client", titre: "Création client (bêta)", icone: trait('<circle cx="19" cy="15" r="8"/><path d="M5 41c0-8 6-13 14-13 4 0 7 1 9 3M37 27v14M30 34h14"/>'),
+    pastille: () => kbisDus().length, pasLib: ["Kbis à ajouter", "Kbis à ajouter"],
+    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length, k = kbisDus().length; return [n ? plur(n, "dossier en cours", "dossiers en cours") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean).join(", ") || "Remplir un dossier chez le client"; }, ouvre: () => startClient() }
 ];
 // Les couvertures du moment sur le menu Catalogues : la mise en avant, les catalogues, puis les books et les offres
 function etalHtml() {
@@ -1752,7 +1752,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.38";
+const APPV = "v2.39";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
