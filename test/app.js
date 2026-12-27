@@ -1757,6 +1757,7 @@ const ENC_ERR = {
   "encours-partage": "Le dossier des encours est partagé avec une personne qui ne devrait pas y avoir accès. Rien n'est affiché tant que ce n'est pas corrigé.",
   "encours-fichier": "Aucune balance âgée dans le dossier privé.",
   "encours-colonnes": "La balance âgée n'a pas la présentation attendue.",
+  "encours-representants": "La balance âgée n'est pas éditée par représentant : impossible de savoir à qui sont les clients.",
   "encours-totaux": "Les totaux de la balance âgée ne tombent pas juste : le fichier est sans doute incomplet. Rien n'est affiché.",
   "encours-ferme": "Les encours ne sont pas encore ouverts.",
   "encours-note": "La date ou la réponse n'a pas été acceptée. Vérifiez la date."
@@ -1882,7 +1883,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.44";
+const APPV = "v2.45";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
