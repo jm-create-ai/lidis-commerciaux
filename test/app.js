@@ -1745,7 +1745,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.28";
+const APPV = "v2.29";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2261,18 +2261,18 @@ function horHtml() {
     return `<section class="hb">${i ? `<header><b>Jours différents</b><button type="button" class="linkbtn" data-hc="x|${i}">Retirer</button></header>` : ""}
     ${jours("j|" + i, j => p.j.includes(j), CL.jours)}
     <div class="cchips">${pre.map(h => bt("p|" + i + "|" + h, p.h === h, h)).join("")}</div>${horHeures(i, p.h)}</section>`; };
-  const c = f.creneaux || [], precis = c.length === 1 && !!hParse(c[0]), ancien = c.length && !precis && !(c.length === 1 && CL.creneaux.includes(c[0])) ? c.join(", ") : "";
+  const c = f.creneaux || [], precis = c.find(hParse), libres = c.filter(v => v !== precis && !CL.creneaux.includes(v)); // libres : créneaux d'un ancien brouillon
   const res = horTexte(f);
   return `<h4>Horaires d'ouverture</h4><p class="hint">Cochez les jours d'ouverture, touchez les horaires les plus proches, puis ajustez si besoin.</p>
     ${ps.map(bloc).join("")}
     ${ps.some(p => p.h) ? `<button type="button" class="wide" data-hc="a">+ Certains jours sont différents</button>` : ""}
     ${res ? `<p class="hres" role="status">${esc(res)}</p>` : ""}
-    <h4>Quand livrer ? *</h4><div class="cchips">${ancien ? bt("l|=", true, ancien) : ""}${CL.creneaux.map(v => bt("l|" + v, c.length === 1 && c[0] === v, v)).join("")}${bt("l|precis", precis, "Heures précises")}</div>${precis ? horHeures("L", c[0]) : ""}
+    <h4>Quand livrer ? *</h4><p class="hint">Plusieurs choix possibles.</p><div class="cchips">${[...libres, ...CL.creneaux].map(v => bt("l|" + v, c.includes(v), v)).join("")}${bt("l|precis", !!precis, "Heures précises")}</div>${precis ? horHeures("L", precis) : ""}
     <h4>Jours sans livraison possible</h4>${!f._sansLivMain && (f.sansLiv || []).length ? `<p class="hint">Remplis d'après les jours de fermeture.</p>` : ""}${jours("n", j => (f.sansLiv || []).includes(j), CL.jours.slice(0, 6))}`;
 }
 function horAction(hc, val) {
   const f = F(), ps = horPlages(f), [a, k, x, y] = hc.split("|"), p = ps[k];
-  const lire = () => hParse(k === "L" ? f.creneaux[0] : p.h), ecrire = t => { k === "L" ? f.creneaux = [hTxt(t)] : p.h = hTxt(t); };
+  const lire = () => hParse(k === "L" ? f.creneaux.find(hParse) : p.h), ecrire = t => { if (k === "L") f.creneaux[f.creneaux.findIndex(v => hParse(v))] = hTxt(t); else p.h = hTxt(t); };
   if (a === "j") { const on = p.j.includes(x); for (const q of ps) q.j = q.j.filter(j => j !== x); if (!on) p.j.push(x); }
   else if (a === "p") p.h = x;
   else if (a === "a") ps.push({ j: [], h: "" });
@@ -2285,7 +2285,11 @@ function horAction(hc, val) {
     for (let n = i - 1; n >= 0; n--) if (t[n] >= t[n + 1]) t[n] = t[n + 1] - 30;
     if (t[0] >= 0 && t[0] < 1440 && t[t.length - 1] <= H_MAX && t[t.length - 1] - t[0] <= 1440) ecrire(t);
   }
-  else if (a === "l") { if (k === "precis") { if (!hParse((f.creneaux || []).join())) f.creneaux = ["8h-12h"]; } else if (k !== "=") f.creneaux = [k]; }
+  else if (a === "l") { // plusieurs choix ; « Comme les horaires d'ouverture » ne se combine qu'avec « Avant l'ouverture »
+    const [comme, avant] = CL.creneaux, l = f.creneaux || [], v = k === "precis" ? l.find(hParse) || "8h-12h" : k;
+    f.creneaux = l.includes(v) ? l.filter(q => q !== v) : [...l.filter(q => v === comme ? q === avant : q !== comme), v];
+    f.creneaux.sort((q, z) => (CL.creneaux.indexOf(q) + 1 || 9) - (CL.creneaux.indexOf(z) + 1 || 9));
+  }
   else if (a === "n") { const s = new Set(f.sansLiv || []); s.has(k) ? s.delete(k) : s.add(k); f.sansLiv = CL.jours.filter(j => s.has(j)); f._sansLivMain = true; }
   horSync(f); dSave();
   $("cHor").innerHTML = horHtml();
