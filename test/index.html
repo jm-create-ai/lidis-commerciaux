@@ -353,7 +353,8 @@ body[data-view=home] .hsearch{display:flex}
 .phb:focus-within{outline:3px solid var(--teal);outline-offset:2px}
 .wide{width:100%}.lab{margin:0 0 8px;font-size:15px;font-weight:700}
 .cdel{display:block;margin:14px auto 24px;color:#a3160f}
-.cgv{max-height:55vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r);background:#fff;padding:6px;margin-bottom:10px}.cgv>.hint{margin:8px}
+.cgv{max-height:55vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r);background:#fff;padding:6px;margin-bottom:10px}.cgv>.hint{margin:8px}.cgv canvas{display:block}#cCgvLire{margin-bottom:12px}#cCgvLire:disabled{display:none}.tog span b{overflow-wrap:anywhere}
+#cgvv{z-index:32}#cgvBox{flex:1;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y}#cgvPg canvas{display:block;background:#fff}#cgvPg canvas+canvas{margin-top:8px}#cgvv button:disabled{opacity:.4}
 .sigw{position:relative}#cSig{width:100%;height:200px;border:1px solid #aab2d3;border-radius:var(--r);background:#fff;touch-action:none;display:block}
 .sigw button{position:absolute;right:8px;top:8px;min-height:44px;padding:0 14px;font-size:15px}
 .cfoot{background:var(--card);border-top:1px solid var(--line);padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
@@ -492,6 +493,10 @@ body:has(#testBand) #eBody{padding-bottom:70px}
   <div class="cfoot"><p class="cerr" id="cErr"></p><div class="cbtns"><button id="cPrev">‹ Précédent</button><button class="primary" id="cNext">Suivant ›</button></div></div>
 </div>
 
+<div class="viewer hidden" id="cgvv" role="dialog" aria-modal="true" aria-label="Conditions générales de vente">
+  <div class="vbar"><button id="cgvClose">‹ Retour</button><b>CGV</b><button id="cgvOut" aria-label="Dézoomer">−</button><button id="cgvIn" aria-label="Zoomer">+</button></div>
+  <div id="cgvBox"><div id="cgvPg"></div></div>
+</div>
 <div class="viewer hidden" id="viewer" role="dialog" aria-modal="true" aria-label="Document">
   <div class="vbar">
     <button id="vClose" aria-label="Fermer">‹ Retour</button>
