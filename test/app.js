@@ -1706,11 +1706,16 @@ function encTableau() {
     return `<tr class="${encCom === k ? "on" : ""}"><th scope="row"><button type="button" data-ek="${esc(k)}" aria-pressed="${encCom === k}">${esc(encNom(k))}</button></th><td>${eur(Math.round(encSum(es, e => e.du)))}</td><td>${eur(Math.round(encSum(es, e => e.retard)))}</td><td>${eur(Math.round(encSum(es.filter(e => e.j > 30), e => e.retard)))}</td><td>${es.filter(e => e.x).length}</td></tr>`; }).join("")}</tbody></table></div>
     <p class="hint ehint">Touchez un commercial pour ne voir que ses clients. « À voir » : clients en retard qui attendent une action aujourd'hui, première action ou suite prévue.</p>`;
 }
+// Balance déposée à la main : si elle est ancienne, un client affiché en retard a peut-être payé depuis
+function encVieux() {
+  const j = encJours_(encD().date, encAuj()); if (j <= (encD().ageMax || 3)) return "";
+  return `<p class="shwarn" role="status"><b>Balance ancienne de ${j} jours.</b> Un client a peut-être payé depuis : vérifiez avant de le relancer.</p>`;
+}
 function encHome() {
   if (!encSrv && encRelie()) { // la vraie source est en cours de lecture : ne pas montrer l'exemple à la place
     $("eBody").innerHTML = encEtape ? `<p class="empty" role="status">${encEtape}</p>` : `${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}<div class="eact"><button type="button" class="primary" id="eLire">Réessayer</button><button type="button" id="eEx">Revenir à l'exemple</button></div>`; return; }
   const cherche = $("eq") ? $("eq").value : "", l = encVus(), es = l.map(encEtat), nr = es.filter(e => e.retard).length, tuile = (n, v, c) => `<div class="ek ${c || ""}"><small>${n}</small><b>${v}</b></div>`;
-  $("eBody").innerHTML = `${encSrv && encErr ? `<p class="shwarn" role="alert">${esc(encErr)} Les chiffres affichés sont ceux de la lecture précédente.</p>` : ""}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">Vue commercial</button><button type="button" data-ev="1" aria-pressed="${encDir}">Vue direction</button></div>` : ""}
+  $("eBody").innerHTML = `${encVieux()}${encSrv && encErr ? `<p class="shwarn" role="alert">${esc(encErr)} Les chiffres affichés sont ceux de la lecture précédente.</p>` : ""}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">Vue commercial</button><button type="button" data-ev="1" aria-pressed="${encDir}">Vue direction</button></div>` : ""}
     ${encDir ? "" : encAFaire()}
     <div class="eks">${tuile("Encours total", eur(Math.round(encSum(es, e => e.du))))}${tuile("En retard" + encMinimum(), eur(Math.round(encSum(es, e => e.retard))), "bad")}${tuile("Clients en retard", nr.toLocaleString("fr-FR") + " sur " + l.length.toLocaleString("fr-FR"))}</div>
     ${encDir ? encTableau() : ""}
@@ -1750,7 +1755,7 @@ function encFiche() {
     ${e.retard ? `<details class="more emg"><summary>Message à envoyer au client</summary><textarea class="lkta" id="eTxt" rows="11" aria-label="Message au client">${esc(encTexte(c))}</textarea><div class="eact">${!isDesktop() && navigator.share ? `<button type="button" data-ea="part">Envoyer par une autre appli</button>` : ""}<button type="button" data-ea="cop">Copier le texte</button></div><p class="hint" id="eCop" role="status"></p></details>` : ""}
     <h4>Historique</h4>${c.n.length ? `<ul class="nl">${c.n.map(x => `<li class="ehi"><b>${ENC_T[x.t][1]}${x.t === "promesse" ? " pour le " + encDate(x.pour) : ""}</b>${x.t !== "promesse" && x.act ? `<small><strong>${esc(x.act)}${x.pour ? " le " + encDate(x.pour) : ""}</strong></small>` : ""}<small>${encDate(x.le)}${x.par ? " · " + esc(x.par) : ""}${x.txt ? " · " + esc(x.txt) : ""}</small></li>`).join("")}</ul>` : `<p class="hint ehint">Aucune réponse notée pour ce client.</p>`}`;
 }
-const encDraw = () => { if ($("encv").classList.contains("hidden")) return; $("eInfo").textContent = encSrv || !encRelie() ? "Situation au " + encDate(encD().date) : ""; if (encId !== null && encNomC()) encFiche(); else encHome(); };
+const encDraw = () => { if ($("encv").classList.contains("hidden")) return; $("eInfo").textContent = encSrv || !encRelie() ? "Balance du " + encDate(encD().date) + encD().date.replace(/^(\d{4}).*/, "/$1") : ""; if (encId !== null && encNomC()) encFiche(); else encHome(); };
 const ENC_ERR = {
   "encours-prepare": "Le dossier privé des encours n'est pas encore créé : lancez « preparerEncours » dans le script de suivi.",
   "encours-acces": "Votre compte n'a pas accès à ces encours. La direction peut l'ajouter dans le Sheet « Encours – accès ».",
@@ -1763,8 +1768,8 @@ const ENC_ERR = {
   "encours-note": "La date ou la réponse n'a pas été acceptée. Vérifiez la date."
 };
 function encSource() {
-  if (encSrv) { const vieux = encJours_(encSrv.date, encAuj());
-    return `<div class="esrc"><small>Fichier d'essai trié par Google pour <b>${esc(encSrv.compte)}</b> : ${plur(encSrv.clients.length, "client reçu", "clients reçus")}, ${encSrv.role === "direction" ? "accès direction" : "vos clients seulement"}.</small><button type="button" class="linkbtn" id="eEx">Revenir à l'exemple</button></div>${vieux >= 3 ? `<p class="shwarn">Ces chiffres datent de ${vieux} jours.</p>` : ""}`; }
+  if (encSrv) {
+    return `<div class="esrc"><small>Fichier d'essai trié par Google pour <b>${esc(encSrv.compte)}</b> : ${plur(encSrv.clients.length, "client reçu", "clients reçus")}, ${encSrv.role === "direction" ? "accès direction" : "vos clients seulement"}.</small><button type="button" class="linkbtn" id="eEx">Revenir à l'exemple</button></div>`; }
   return `<div class="esrc"><button type="button" id="eLire" ${encEtape ? "disabled" : ""}>${encEtape || "Lire mes clients d'essai"}</button><small>Vérifie le tri par commercial et l'enregistrement des réponses avec votre compte Google.</small></div>${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}`;
 }
 // Erreur du script ou de la connexion, en français simple
@@ -1883,7 +1888,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.45";
+const APPV = "v2.46";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
