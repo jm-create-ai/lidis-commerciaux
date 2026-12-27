@@ -555,7 +555,7 @@ const MENUS = [
     sous: () => "Catalogues en ligne pour un client", ouvre: () => linksMenu(), voir: () => linkDocs().length > 0 },
   { id: "client", titre: "Création client (bêta)", icone: trait('<circle cx="19" cy="15" r="8"/><path d="M5 41c0-8 6-13 14-13 4 0 7 1 9 3M37 27v14M30 34h14"/>'),
     pastille: () => kbisDus().length, pasLib: ["Kbis à ajouter", "Kbis à ajouter"],
-    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length, k = kbisDus().length; return [n ? plur(n, "dossier en cours", "dossiers en cours") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean).join(", ") || "Remplir un dossier chez le client"; }, ouvre: () => startClient() }
+    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length, k = kbisDus().length; return [n ? plur(n, "dossier en cours", "dossiers en cours") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean).join(", ") || (dossiers.some(d => d.status === "envoye") ? "Nouveau dossier et dossiers envoyés" : "Remplir un dossier chez le client"); }, ouvre: () => startClient() }
 ];
 // Les couvertures du moment sur le menu Catalogues : la mise en avant, les catalogues, puis les books et les offres
 function etalHtml() {
@@ -1752,7 +1752,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.39";
+const APPV = "v2.40";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2001,7 +2001,7 @@ const RECAP = 4, SIGNATURE = 5;
 const dSave = async () => { if (dCur) dCur.updated = Date.now(); await put("meta", "dossiers", dossiers); };
 const dNew = () => ({ id: "D" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), created: Date.now(), updated: Date.now(), status: "brouillon",
   f: { activite: "", livIdem: true, facIdem: true, horaires: {}, creneaux: [CL.creneaux[0]], sansLiv: [], consignes: [], qualite: "Gérant" }, ph: {}, sig: "", gps: null });
-const statusLabel = d => envois.has(d.id) ? ["Envoi en cours…", "wait"] : ({ brouillon: ["À terminer", "draft"], attente: ["En attente d'envoi", "wait"], envoye: ["Reçu par l'ADV", "ok"], erreur: ["Envoi à refaire", "err"] })[d.status] || ["", ""];
+const statusLabel = d => envois.has(d.id) ? ["Envoi en cours…", "wait"] : ({ brouillon: ["À terminer", "draft"], attente: ["En attente d'envoi", "wait"], envoye: ["Envoyé", "ok"], erreur: ["Envoi à refaire", "err"] })[d.status] || ["", ""];
 
 // Petits outils de contrôle
 const digits = s => String(s || "").replace(/\D/g, "");
@@ -2061,14 +2061,57 @@ function renderDossiers() {
 $("dossiers").onclick = e => {
   const b = e.target.closest("[data-dos]"); if (!b) return;
   const d = dossiers.find(x => x.id === b.dataset.dos); if (!d) return;
+  ouvreDossier(d);
+};
+function ouvreDossier(d) {
   if (kbisOuvert(d)) return askKbis(d);
-  if (d.status === "envoye") {
-    alert2(""); $("mt").textContent = kbisNom(d);
-    $("mBody").innerHTML = `<p>Dossier envoyé le ${new Date(d.sentAt).toLocaleString("fr-FR")}. Les pièces et la signature ont été effacées de la tablette.</p>${envoisHtml(d.envois)}${suiviHtml(d)}`; return;
-  }
+  if (d.status === "envoye") return dossierEnvoye(d);
   if (d.status === "attente" || d.status === "erreur") return askSend(d);
   openClient(d);
-};
+}
+
+/* Dossier déjà envoyé : qui a reçu quoi, et chaque e-mail peut repartir. L'app n'a plus les pièces : le script les reprend dans le Drive. */
+function dossierEnvoye(d) {
+  alert2(""); prepareJeton(); $("mt").textContent = kbisNom(d);
+  $("mBody").innerHTML = `<p>Dossier envoyé le ${new Date(d.sentAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}. Les pièces et la signature ont été effacées de la tablette.</p>${suiviHtml(d)}<div id="dRenv"></div>`;
+  renvoiListe(d, $("dRenv"));
+}
+const renvoyable = d => (d.envois || []).some(e => e.n); // e.n : le script a gardé de quoi renvoyer
+function renvoiListe(d, box, msg) {
+  box.innerHTML = (msg || "") + envoisHtml(d.envois, renvoyable(d)) + (renvoyable(d) ? "" : `<p class="hint">Ce dossier a été envoyé avant la fonction « Renvoyer » : ses e-mails ne peuvent pas repartir d'ici.</p>`);
+  if (msg) box.scrollIntoView({ block: "start" });
+  const cours = [...envois.keys()].find(k => k.startsWith("renvoi " + d.id + " ")); if (cours) return renvoiSuivre(d, box, envois.get(cours));
+  for (const b of box.querySelectorAll("[data-rv]")) b.onclick = () => {
+    const e = d.envois.find(x => x.n === b.dataset.rv), li = b.closest("li"), q = document.createElement("div"); if (!e) return;
+    for (const x of box.querySelectorAll(".rvq")) x.remove(); for (const x of box.querySelectorAll("[data-rv]")) x.hidden = x === b;
+    q.className = "rvq"; q.innerHTML = `<p>Un second e-mail partira${e.n === "client" ? " au client" : e.prevu ? " à " + esc(e.prevu) : ""}${TEST ? " (en test : à vous)" : ""}.</p><div class="mrow"><button type="button" class="primary" data-oui>Renvoyer</button><button type="button" data-non>Annuler</button></div>`;
+    li.append(q);
+    q.querySelector("[data-non]").onclick = () => renvoiListe(d, box);
+    // Rien avant sendRenvoi : la connexion Google doit partir de ce toucher (voir prepareJeton)
+    q.querySelector("[data-oui]").onclick = () => renvoiSuivre(d, box, sendRenvoi(d, e.n));
+  };
+}
+function renvoiSuivre(d, box, envoi) {
+  envoiVue(box, "Renvoi de l'e-mail"); const vue = box.firstElementChild;
+  envoi.then(err => { if (vue.isConnected) renvoiListe(d, box, err === "" ? "" : `<div class="rverr" role="alert">${err === "connexion" ? "<p>La connexion à Google n'a pas abouti. Réessayez.</p>" : motifHtml(err, "<b>L'e-mail n'est pas reparti.</b> ")}</div>`); });
+}
+function sendRenvoi(d, qui) { return enCours("renvoi " + d.id + " " + qui, () => renvoiEnvoi(d, qui)); }
+// Rend "" si l'e-mail est reparti, sinon la raison
+async function renvoiEnvoi(d, qui) {
+  if (!navigator.onLine) return "Pas de réseau pour l'instant";
+  try {
+    const tok = await getToken(), cle = crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random(); // même clé si le réseau coupe et que l'app réessaie : jamais deux e-mails
+    const j = await posteScript({ token: tok, action: "renvoi", id: d.id, qui, cle });
+    if (j && j.error === "auth") jetonRefuse();
+    if (!j || !j.ok) throw new Error(j && j.error ? j.error + (j.detail ? " : " + j.detail : "") : "réponse invalide");
+    if (!j.renvoi) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien envoyer
+    const neuf = (j.envois || []).find(e => e.n === qui);
+    d.envois = d.envois.map(e => { if (e.n !== qui) return e; const x = { ...(neuf || e), ok: true, erreur: "", re: Date.now() }; if (qui === "client") { delete x.a; delete x.prevu; } return x; }); // l'adresse du client n'est pas gardée
+    track("client", null, "renvoi " + qui);
+    await put("meta", "dossiers", dossiers);
+    return "";
+  } catch (e) { reportError("Renvoi client", e); return e.connexion ? "connexion" : e.message || "erreur"; }
+}
 function askSend(d) {
   prepareJeton();
   $("mt").textContent = d.f.raison || "Dossier client";
@@ -2096,9 +2139,9 @@ function envoiVue(box, titre) {
   setTimeout(() => { if (p.isConnected) p.textContent = "Toujours en cours : les photos et les PDF sont lourds. Gardez l'app ouverte."; }, 20000);
 }
 // Qui a reçu quoi : compte rendu du script, e-mail par e-mail. Le client peut voir cet écran : rien d'interne ici.
-const envoisHtml = l => !l || !l.length ? "" : `<ul class="recus">${l.map(e => `<li class="${e.ok ? "ok" : "ko"}"><b>${esc(e.qui)}</b><span>${esc(e.quoi)}</span>`
-  + (e.ok ? `<em>Envoyé${e.a ? " à " + esc(e.a) : ""}</em>${TEST && e.prevu ? `<small>Dans la vraie app : ${esc(e.prevu)}</small>` : ""}`
-    : `<em>Non envoyé${e.prevu ? " à " + esc(e.prevu) : ""}</em>${e.erreur ? `<small>${esc(/invalid|incorrect|non valide/i.test(e.erreur) ? "Adresse refusée." : "Google a refusé cet e-mail.")} Le dossier est bien créé : envoyez-lui le récapitulatif et les CGV vous-même.</small>` : ""}`) + "</li>").join("")}</ul>`;
+const envoisHtml = (l, renvoi) => !l || !l.length ? "" : `<ul class="recus">${l.map(e => `<li class="${e.ok ? "ok" : "ko"}"><b>${esc(e.qui)}</b><span>${esc(e.quoi)}</span>`
+  + (e.ok ? `<em>${e.re ? "Renvoyé le " + new Date(e.re).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "Envoyé"}${e.a ? (e.re ? ", à " : " à ") + esc(e.a) : ""}</em>${TEST && e.prevu ? `<small>Dans la vraie app : ${esc(e.prevu)}</small>` : ""}`
+    : `<em>Non envoyé${e.prevu ? " à " + esc(e.prevu) : ""}</em>${e.erreur ? `<small>${esc(/invalid|incorrect|non valide/i.test(e.erreur) ? "Adresse refusée." : "Google a refusé cet e-mail.")} Le dossier est bien créé : envoyez-lui le récapitulatif et les CGV vous-même.</small>` : ""}`) + (renvoi && e.n ? `<button type="button" data-rv="${esc(e.n)}">Renvoyer</button>` : "") + "</li>").join("")}</ul>`;
 // Raison d'un échec, en clair. Le texte technique reste disponible, replié.
 const MOTIFS = [
   [/^autorisation|googleapis\.com\/auth|pas autorisé à appeler|permission to call/i, "Le script LIDIS n'a pas encore le droit de ranger le dossier dans le Drive. Prévenez le responsable de l'app, puis renvoyez le dossier."],
@@ -2189,7 +2232,8 @@ function askKbis(d) {
       <label class="phb${p ? " alt" : ""}"><input type="file" accept="image/*,application/pdf" id="kFile" hidden>${p ? "Reprendre" : "Photo ou fichier"}</label></div>
     ${p ? `<button type="button" class="primary wide" id="kSend">Envoyer le Kbis à l'ADV</button>` : `<button type="button" class="wide" id="kMail">Demander le Kbis au client par e-mail</button>
       <button type="button" class="linkbtn" id="kDone">L'ADV l'a déjà reçu : ne plus me le rappeler</button>`}
-    <p class="shmsg" id="kMsg" role="status"></p>`;
+    <p class="shmsg" id="kMsg" role="status"></p><h3 class="shh">E-mails déjà envoyés</h3><div id="dRenv"></div>`;
+  renvoiListe(d, $("dRenv"));
   $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
   $("ok").textContent = "Fermer"; $("ok").onclick = close;
   $("kFile").onchange = async e => {
@@ -2271,18 +2315,21 @@ async function closeClient() {
 }
 const dEtape = d => Math.min(d.step || 0, SIGNATURE) + 1;
 let dDireT; function dDire(html) { const b = $("cDit"); b.innerHTML = html; b.classList.remove("hidden"); clearTimeout(dDireT); dDireT = setTimeout(() => b.classList.add("hidden"), 7000); }
-// « Création client » : s'il y a des dossiers à terminer, on propose d'abord de les reprendre
+// « Création client » : les dossiers à terminer d'abord, puis ceux déjà envoyés, pour vérifier ou renvoyer
 function startClient() {
-  const l = dossiers.filter(d => d.status !== "envoye").sort((a, b) => b.updated - a.updated), br = d => d.status === "brouillon"; // comme le compte affiché sur l'accueil
+  const recent = (a, b) => b.updated - a.updated, l = dossiers.filter(d => d.status !== "envoye").sort(recent), faits = dossiers.filter(d => d.status === "envoye").sort((a, b) => b.sentAt - a.sentAt), br = d => d.status === "brouillon";
   $("cDit").classList.add("hidden");
-  if (!l.length) return openClient(null);
-  $("mt").textContent = "Création client";
-  $("mBody").innerHTML = `<p>${l.length > 1 ? "Ces dossiers sont à terminer." : "Un dossier est à terminer."}</p><div class="dossiers">${l.map(d => `<button type="button" class="dos" data-rep="${esc(d.id)}"><span><b>${esc(d.f.raison || d.f.enseigne || "Nouveau client")}</b><small>${br(d) ? `Étape ${dEtape(d)} sur ${CL.steps.length} : ${esc(CL.steps[dEtape(d) - 1])}` : esc(statusLabel(d)[0])}</small></span><em class="st ${br(d) ? "draft" : statusLabel(d)[1]}">${br(d) ? "Reprendre" : "Ouvrir"}</em></button>`).join("")}</div>
-    <button type="button" class="primary wide" id="dNeuf" style="margin-top:12px">Nouveau client</button>`;
+  if (!l.length && !faits.length) return openClient(null);
+  prepareJeton(); $("mt").textContent = "Création client";
+  const ligne = (d, detail, cls, lab) => `<button type="button" class="dos" data-rep="${esc(d.id)}"><span><b>${esc(d.f.raison || d.f.enseigne || "Nouveau client")}</b><small>${esc(detail)}</small></span><em class="st ${cls}">${esc(lab)}</em></button>`;
+  const envoye = d => { const [lab, cls] = kbisOuvert(d) ? kbisLabel(d) : d.code ? ["Compte ouvert", "ok"] : statusLabel(d); return ligne(d, "Envoyé le " + new Date(d.sentAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }), cls, lab); };
+  $("mBody").innerHTML = `<button type="button" class="primary wide" id="dNeuf" style="margin-top:14px">Nouveau client</button>
+    ${l.length ? `<h3 class="shh">À terminer</h3><div class="dossiers">${l.map(d => ligne(d, br(d) ? `Étape ${dEtape(d)} sur ${CL.steps.length} : ${CL.steps[dEtape(d) - 1]}` : statusLabel(d)[0], br(d) ? "draft" : statusLabel(d)[1], br(d) ? "Reprendre" : "Ouvrir")).join("")}</div>` : ""}
+    ${faits.length ? `<h3 class="shh">Envoyés</h3><div class="dossiers">${faits.slice(0, 50).map(envoye).join("")}</div>` : ""}`;
   const close = () => { $("ov").classList.add("hidden"); $("ok").classList.remove("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").onclick = closeNews; };
   $("ok").classList.add("hidden"); $("ok").onclick = close; $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden"); // la croix suffit pour fermer
   $("dNeuf").onclick = () => { close(); openClient(null); };
-  for (const b of $("mBody").querySelectorAll("[data-rep]")) b.onclick = () => { close(); const d = dossiers.find(d => d.id === b.dataset.rep); if (d) d.status === "attente" || d.status === "erreur" ? askSend(d) : br(d) && openClient(d); };
+  for (const b of $("mBody").querySelectorAll("[data-rep]")) b.onclick = () => { close(); const d = dossiers.find(d => d.id === b.dataset.rep); if (d) ouvreDossier(d); };
 }
 $("cClose").onclick = () => history.back();
 addEventListener("popstate", () => { if (!$("cgvv").classList.contains("hidden")) return fermerCgv(); if (!$("clientv").classList.contains("hidden")) closeClient(); });
