@@ -1686,6 +1686,8 @@ const encCarte = (c, e, com) => `<button type="button" class="ecl" data-ec="${es
     <span class="em"><b>${eur(e.retard || e.du)}</b><small>${e.retard ? "en retard" : "d'encours"}</small></span></button>`;
 // La liste s'affiche par paquets de 100 pour rester rapide, la suite arrive en descendant : aucun client n'est jamais caché
 const ENC_MAX = 100, ENC_REPS = 6; let encLim = ENC_MAX, encTrouves = [], encReps = false;
+// Colonnes du tableau de la direction ; un second toucher sur la même colonne inverse l'ordre
+const ENC_COLS = [["nom", "Commercial"], ["du", "Encours"], ["ret", "En retard"], ["vieux", "Plus de 30 j"], ["voir", "À voir"]]; let encTri = "ret", encSens = -1;
 function encListe() {
   const q = nrm($("eq").value.trim());
   encTrouves = encVus().filter(c => !q || nrm(c.nom + " " + c.id).includes(q)).map(c => [c, encEtat(c)]).filter(([, e]) => encTous || q || e.retard)
@@ -1709,13 +1711,14 @@ function encAFaire() {
 }
 function encTableau() {
   const g = new Map(Object.keys(encD().noms).map(k => [k, []])); encD().clients.forEach(c => { if (!g.has(c.com)) g.set(c.com, []); g.get(c.com).push(c); });
-  // Les plus gros retards d'abord ; le tableau est replié pour que la liste des clients reste à portée
-  const l = [...g].map(([k, cl]) => { const es = cl.map(encEtat); return { k, du: encSum(es, e => e.du), ret: encSum(es, e => e.retard), vieux: encSum(es.filter(e => e.j > 30), e => e.retard), voir: es.filter(e => e.x).length }; }).sort((a, b) => b.ret - a.ret || b.du - a.du);
+  // Les plus gros retards d'abord, puis le tri choisi ; le tableau est replié pour que la liste des clients reste à portée
+  const l = [...g].map(([k, cl]) => { const es = cl.map(encEtat); return { k, nom: encNom(k), du: encSum(es, e => e.du), ret: encSum(es, e => e.retard), vieux: encSum(es.filter(e => e.j > 30), e => e.retard), voir: es.filter(e => e.x).length }; })
+    .sort((a, b) => encSens * (encTri === "nom" ? a.nom.localeCompare(b.nom, "fr", { numeric: true }) : a[encTri] - b[encTri]) || b.ret - a.ret || b.du - a.du);
   const vus = l.filter((x, i) => encReps || i < ENC_REPS || x.k === encCom);
-  return `<div class="etw"><table class="etab edi"><thead><tr><th scope="col">Commercial</th><th scope="col">Encours</th><th scope="col">En retard</th><th scope="col">Plus de 30 j</th><th scope="col">À voir</th></tr></thead><tbody>${vus.map(x =>
+  return `<div class="etw"><table class="etab edi"><thead><tr>${ENC_COLS.map(([id, nom]) => `<th scope="col" aria-sort="${encTri !== id ? "none" : encSens < 0 ? "descending" : "ascending"}"><button type="button" data-et="${id}">${nom}<i aria-hidden="true">${encTri !== id ? "↕" : encSens < 0 ? "▼" : "▲"}</i></button></th>`).join("")}</tr></thead><tbody>${vus.map(x =>
     `<tr class="${encCom === x.k ? "on" : ""}"><th scope="row"><button type="button" data-ek="${esc(x.k)}" aria-pressed="${encCom === x.k}">${esc(encNom(x.k))}</button></th><td>${eur(Math.round(x.du))}</td><td>${eur(Math.round(x.ret))}</td><td>${eur(Math.round(x.vieux))}</td><td>${x.voir}</td></tr>`).join("")}</tbody></table></div>
     ${l.length > ENC_REPS ? `<button type="button" class="esuite" id="eReps" aria-expanded="${encReps}">${encReps ? "Replier le tableau" : `Voir les ${l.length} commerciaux`}</button>` : ""}
-    <p class="hint ehint">Touchez un commercial pour ne voir que ses clients. « À voir » : clients en retard qui attendent une action aujourd'hui, première action ou suite prévue.</p>`;
+    <p class="hint ehint">Touchez un titre de colonne pour trier, une seconde fois pour inverser. Touchez un commercial pour ne voir que ses clients. « À voir » : clients en retard qui attendent une action aujourd'hui, première action ou suite prévue.</p>`;
 }
 // Balance déposée à la main : si elle est ancienne, un client affiché en retard a peut-être payé depuis
 function encVieux() {
@@ -1726,8 +1729,8 @@ function encHome() {
   if (!encSrv && encRelie()) { // la vraie source est en cours de lecture : ne pas montrer l'exemple à la place
     $("eBody").innerHTML = encEtape ? `<p class="empty" role="status">${encEtape}</p>` : `${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}<div class="eact"><button type="button" class="primary" id="eLire">Réessayer</button><button type="button" id="eEx">Revenir à l'exemple</button></div>`; return; }
   const cherche = $("eq") ? $("eq").value : "", l = encVus(), es = l.map(encEtat), nr = es.filter(e => e.retard).length, tuile = (n, v, c) => `<div class="ek ${c || ""}"><small>${n}</small><b>${v}</b></div>`;
-  $("eBody").innerHTML = `<div id="eEnv">${encEtatEnvoi()}</div>${encVieux()}${encSrv && encErr ? `<p class="shwarn" role="alert">${esc(encErr)} Les chiffres affichés sont ceux de la lecture précédente.</p>` : ""}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">${encD().role === "direction" ? "Mes clients" : "Vue commercial"}</button><button type="button" data-ev="1" aria-pressed="${encDir}">${encD().role === "direction" ? "Tous les clients" : "Vue direction"}</button></div>` : ""}
-    ${encDir ? "" : encAFaire()}
+  $("eBody").innerHTML = `<div id="eEnv">${encEtatEnvoi()}</div>${encVieux()}${encSrv && encErr ? `<p class="shwarn" role="alert">${esc(encErr)} Les chiffres affichés sont ceux de la lecture précédente.</p>` : ""}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">${encD().role === "direction" ? "Mes clients" : "Vue commercial"}</button><button type="button" data-ev="1" aria-pressed="${encDir}">${encD().role === "direction" ? "Vision direction" : "Vue direction"}</button></div>` : ""}
+    ${encDir ? encD().role === "direction" ? `<div class="edir"><h3>Vision direction</h3><p>Tous les clients de tous les commerciaux. Seule la direction voit cet écran.</p></div>` : "" : encAFaire()}
     <div class="eks">${tuile("Encours total", eur(Math.round(encSum(es, e => e.du))))}${tuile("En retard" + encMinimum(), eur(Math.round(encSum(es, e => e.retard))), "bad")}${tuile("Clients en retard", nr.toLocaleString("fr-FR") + " sur " + l.length.toLocaleString("fr-FR"))}</div>
     ${encDir ? encTableau() : ""}
     <input id="eq" type="search" placeholder="Nom ou code client" aria-label="Rechercher un client" autocomplete="off">
@@ -1872,7 +1875,7 @@ addEventListener("online", () => { if (TEST && jetonOk() && encAttente().length)
 function encOubli() { encTour++; encSrv = null; encEtape = encErr = ""; }
 function openEnc() {
   if (!TEST) return;
-  encId = null; encForm = null; encReps = false; encOk = encErr = ""; encLim = ENC_MAX; encDir = !!encSrv && encSrv.role === "direction"; encCom = null; encTous = false; encMail = false; encPlus = 0; prepareJeton();
+  encId = null; encForm = null; encReps = false; encTri = "ret"; encSens = -1; encOk = encErr = ""; encLim = ENC_MAX; encDir = !!encSrv && encSrv.role === "direction"; encCom = null; encTous = false; encMail = false; encPlus = 0; prepareJeton();
   $("encv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ e: 1 }, "");
   if (encRelie() && (!encSrv || Date.now() - encLu > 6e5)) encLire(!!encSrv && isoJour(new Date(encLu)) === encAuj()); // plus de 10 minutes : on relit, et le premier toucher du jour redemande la connexion si besoin
   encDraw(); $("encv").querySelector(".sbody").scrollTop = 0;
@@ -1900,6 +1903,7 @@ $("eBody").onclick = async ev => {
   else if (d.ek !== undefined) { encLim = ENC_MAX; encCom = encCom === d.ek ? null : d.ek; }
   else if (d.ef) { encLim = ENC_MAX; encTous = d.ef === "1"; }
   else if (b.id === "ePlus") encPlus += ENC_PAR_JOUR;
+  else if (d.et) { if (encTri === d.et) encSens = -encSens; else { encTri = d.et; encSens = d.et === "nom" ? 1 : -1; } }
   else if (b.id === "eReps") encReps = !encReps;
   else if (b.id === "eMailB") encMail = !encMail;
   else if (d.en) { encErr = ""; encForm = encForm && encForm.t === d.en ? null : { t: d.en, act: d.en === "promesse" ? ENC_ACTIONS.promesse[0] : "", pour: encIso(d.en === "promesse" ? 7 : ENC_SUITE[d.en]), txt: encForm ? encForm.txt : "" }; }
@@ -1950,7 +1954,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.49";
+const APPV = "v2.50";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
