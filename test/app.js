@@ -446,7 +446,7 @@ function stateText() {
   const t = +ls.get("lastSync");
   if (!t) return "Jamais synchronisé";
   const d = new Date(t), today = new Date().toDateString() === d.toDateString();
-  return "À jour " + (today ? "aujourd'hui à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + fmtDay(t)) + (navigator.onLine ? "" : " · hors ligne");
+  return "À jour " + (today ? "à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + fmtDay(t)) + (navigator.onLine ? "" : " · hors ligne");
 }
 function cats() {
   const m = new Map(); for (const f of index) if (shown(f) && !m.has(f.cat)) m.set(f.cat, { cat: f.cat, label: lab(f), order: ord(f) });
@@ -1654,7 +1654,7 @@ const encAuj = () => isoJour(new Date()), encIso = n => isoJour(encJour(n));
 const encDate = s => s.slice(8, 10) + "/" + s.slice(5, 7);
 // Même forme que la balance âgée par date d'échéance : délai de paiement, échu par tranche (1 à 30 j, 31 à 60, 61 à 90, plus de 90), puis non échu
 const encExemple = () => ({
-  exemple: true, gestion: true, partis: [], avant: { date: encIso(-4), r: { T001: 3400, T002: 2150, T004: 4100, T005: 480, T006: 380, T007: 6200 } }, hist: [{ d: encIso(-4), ret: 16710, n: 6 }, { d: encAuj(), ret: 16560, n: 8 }], role: "exemple", compte: "", codes: ["A"], noms: { A: "Commercial A", B: "Commercial B", C: "Commercial C" }, date: encAuj(), base: "echeance",
+  exemple: true, gestion: true, partis: [], avant: { date: encIso(-4), r: { T001: 3400, T002: 2150, T004: 4100, T005: 480, T006: 380, T007: 6200 } }, hist: [{ d: encIso(-4), ret: 16710, n: 6 }, { d: encAuj(), ret: 17510, n: 8 }], role: "exemple", compte: "", codes: ["A"], noms: { A: "Commercial A", B: "Commercial B", C: "Commercial C" }, date: encAuj(), base: "echeance",
   clients: [
     ["T001", "Épicerie Exemple", "A", "+30 J", [1050, 1850, 0, 0], 1400],
     ["T002", "Bar Fictif", "A", "+28 J", [2150, 0, 0, 0], 900, [{ t: "promesse", le: encIso(-9), pour: encIso(-2), txt: "Virement annoncé par le gérant", par: "commercial.a" }]],
@@ -1715,16 +1715,31 @@ const ENC_T = { contact: ["J'ai appelé", "Client appelé", "Ce que le client a 
 const encSur = () => encD().base === "echeance", encMinimum = () => encSur() ? "" : ", au moins";
 const encRetard = b => encSur() ? "retard de " + ({ 1: "1 à 30 jours", 31: "31 à 60 jours", 61: "61 à 90 jours" }[b.j] || "plus de 90 jours") : "retard d'au moins " + plur(b.j, "jour", "jours");
 function encEtat(c) {
-  const b = encBilan_(c, encD().base), x = encTache_(c, b, encAuj(), encD().date), n = c.n[0], why = [], dec = encD().gestion ? encDecider_(c, b, encAuj(), encD().date) : "";
-  if (b.retard) why.push(encRetard(b));
-  if (x && x.motif) why.push(x.motif);
-  else if (b.retard && n) why.push(n.t === "promesse" ? "règlement promis pour le " + encDate(n.pour) : (n.act || "à relancer").toLowerCase() + (n.pour ? " le " + encDate(n.pour) : ""));
-  return { ...b, x, dec, niv: !b.retard ? 0 : b.j > 30 || dec || (x && /tenue/.test(x.motif)) ? 2 : 1, why: why.join(" · ") || "pas de retard constaté" };
+  const b = encBilan_(c, encD().base), x = encTache_(c, b, encAuj(), encD().date), n = c.n[0], dec = encD().gestion ? encDecider_(c, b, encAuj(), encD().date) : "";
+  const quoi = x && x.motif ? x.motif : b.retard && n ? (n.t === "promesse" ? "règlement promis pour le " + encDate(n.pour) : (n.act || "à relancer").toLowerCase() + (n.pour ? " le " + encDate(n.pour) : "")) : "";
+  return { ...b, x, dec, niv: !b.retard ? 0 : b.j > 30 || dec || (x && /tenue/.test(x.motif)) ? 2 : 1, quoi: quoi ? quoi[0].toUpperCase() + quoi.slice(1) : b.retard ? "En retard" : "Pas de retard constaté" };
 }
 const ENC_NIV = [["ok", "À jour"], ["mid", "En retard"], ["bad", "Prioritaire"]];
-const encDot = n => `<i class="edot ${ENC_NIV[n][0]}"></i><span class="vh">${ENC_NIV[n][1]}, </span>`;
-const encCarte = (c, e, com) => `<button type="button" class="ecl" data-ec="${esc(c.id)}">${encDot(e.niv)}<span class="et"><b>${esc(c.nom)}</b><small>${esc(e.why)}${com ? " · " + esc(encNom(c.com)) : ""}</small>${e.dec ? `<small class="etr">${encDir ? "À décider : " + esc(e.dec) : "Transmis à la direction"}</small>` : ""}</span>
-    <span class="em"><b>${eur(e.retard || e.du)}</b><small>${e.retard ? "en retard" : "d'encours"}</small></span></button>`;
+const encDot = n => `<span class="vh">${ENC_NIV[n][1]}, </span>`; // la priorité, pour les lecteurs d'écran ; à l'œil, c'est la jauge qui la montre
+// Jauge d'ancienneté : quatre cases, une par tranche de la balance, remplies jusqu'à la plus vieille facture en retard
+const ENC_TR = ["1 à 30 j", "31 à 60 j", "61 à 90 j", "+ de 90 j"];
+const encCran = j => j > 90 ? 3 : j > 60 ? 2 : j > 30 ? 1 : 0;
+const encJauge = b => `<span class="ega" role="img" aria-label="${esc(encRetard(b))}">${ENC_TR.map((_, i) => `<i class="${i <= encCran(b.j) ? "t" + encCran(b.j) : ""}"></i>`).join("")}<span>${encSur() ? ENC_TR[encCran(b.j)] : "au moins " + b.j + " j"}</span></span>`;
+const encCarte = (c, e, com) => `<button type="button" class="ecl" data-ec="${esc(c.id)}"><span class="et">${encDot(e.niv)}<b>${esc(c.nom)}</b>${e.dec && encDir ? `<small class="etr">À décider : ${esc(e.dec)}</small>` : `<small>${esc(e.quoi)}</small>${e.dec ? `<small class="etr">Transmis à la direction</small>` : ""}`}${com ? `<small>${esc(encNom(c.com))}</small>` : ""}</span>
+    <span class="em"><b>${eur(e.retard || e.du)}</b>${e.retard ? encJauge(e) : "<small>d'encours</small>"}</span></button>`;
+// Barre d'ancienneté : le retard par tranche, du plus récent au plus ancien, avec sa légende chiffrée. non = part pas encore échue, avoir = à déduire
+function encBarre(t, non, avoir) {
+  const l = [...t.map((v, i) => [ENC_TR[i], v, "t" + i]), ["Pas encore échu", non || 0, "tn"]].filter(x => x[1] >= .5);
+  if (!l.length) return "";
+  return `<div class="eba"><div class="ebb" aria-hidden="true">${l.map(x => `<i class="${x[2]}" style="flex-grow:${Math.round(x[1])}"></i>`).join("")}</div>
+    <ul>${l.map(x => `<li><i class="${x[2]}" aria-hidden="true"></i>${x[0]}<b>${eur(Math.round(x[1] * 100) / 100)}</b></li>`).join("")}${avoir ? `<li><i aria-hidden="true"></i>Avoir ou acompte<b>${eur(avoir)}</b></li>` : ""}</ul></div>`;
+}
+const encSomme = (l, es) => l.reduce((t, c, i) => { encTranches(c, es[i].retard).forEach((v, n) => { t[n] += v; }); return t; }, [0, 0, 0, 0]).map(Math.round);
+// Le grand chiffre de la direction, posé sur sa barre d'ancienneté
+function encTete(l, es) {
+  const nr = es.filter(e => e.retard).length;
+  return `<section class="ehe"><div class="ehn"><h3>${encCom === null ? "En retard" : esc(encNom(encCom)) + ", en retard"}${encMinimum()}</h3><p class="ehg">${eur(Math.round(encSum(es, e => e.retard)))}</p><p>${nr.toLocaleString("fr-FR")} ${nr > 1 ? "clients" : "client"} sur ${l.length.toLocaleString("fr-FR")}, pour ${eur(Math.round(encSum(es, e => e.du)))} d'encours</p></div>${encBarre(encSomme(l, es))}</section>`;
+}
 // La liste s'affiche par paquets de 100 pour rester rapide, la suite arrive en descendant : aucun client n'est jamais caché
 const ENC_MAX = 100, ENC_REPS = 6; let encLim = ENC_MAX, encTrouves = [], encReps = false;
 // Colonnes du tableau de la direction ; un second toucher sur la même colonne inverse l'ordre
@@ -1746,45 +1761,48 @@ function encResultat() {
   const d = encD(); if (!d.gestion) return "";
   if (!d.avant) return `<section class="eres"><h3>Résultat</h3><p>La comparaison commencera avec la prochaine balance.</p></section>`;
   const mien = c => encDir || d.role === "commercial" || d.codes.includes(c.com), t = encTotal_(encPilote_(d.clients.filter(mien), d.partis.filter(mien), d.avant, d.base, encAuj(), d.date));
-  return `<section class="eres"><h3>Depuis la balance du ${encDate(d.avant.date)}</h3><div class="erd"><p class="ok"><b>${eur(Math.round(t.baisse))}</b> de retard en moins, chez ${plur(t.moins, "client", "clients")}${t.relance >= .5 ? `, dont ${eur(Math.round(t.relance))} chez des clients relancés` : ""}</p><p class="bad"><b>${eur(Math.round(t.hausse))}</b> de retard en plus</p></div><p class="hint ehint">Une baisse peut être un règlement, un avoir ou une correction.</p></section>`;
+  const max = Math.max(t.baisse, t.hausse, 1), ligne = (k, v, tx) => `<div class="erl ${k}">${v >= .5 ? `<i aria-hidden="true" style="width:${Math.round(v / max * 100)}%"></i>` : ""}<p>${tx}</p></div>`; // même échelle pour les deux barres
+  return `<section class="eres"><h3>Depuis la balance du ${encDate(d.avant.date)}</h3>${ligne("ok", t.baisse, `<b>${eur(Math.round(t.baisse))}</b> de retard en moins${t.moins ? ", chez " + plur(t.moins, "client", "clients") : ""}${t.relance >= .5 ? `, dont ${eur(Math.round(t.relance))} chez des clients relancés` : ""}`)}${ligne("bad", t.hausse, `<b>${eur(Math.round(t.hausse))}</b> de retard en plus`)}<p class="hint ehint">Une baisse peut être un règlement, un avoir ou une correction.</p></section>`;
 }
 // Consignes récentes de la direction, pour le commercial
 function encConsignes() {
   const l = encMien(encD()).filter(c => c.n[0] && c.n[0].t === "decision" && encJours_(c.n[0].le, encAuj()) <= 7 && encBilan_(c, encD().base).retard);
-  return l.length ? `<section class="eres"><h3>Décisions de la direction</h3>${l.map(c => `<button type="button" class="ecl" data-ec="${esc(c.id)}"><span class="et"><b>${esc(c.nom)}</b><small><strong>${esc(c.n[0].act)}</strong>, à revoir le ${encDate(c.n[0].pour)}${c.n[0].txt ? " · " + esc(c.n[0].txt) : ""}</small></span></button>`).join("")}</section>` : "";
+  return l.length ? `<section class="eres"><h3>Décisions de la direction</h3><div class="ectl">${l.map(c => `<button type="button" class="ecl" data-ec="${esc(c.id)}"><span class="et"><b>${esc(c.nom)}</b><small><strong>${esc(c.n[0].act)}</strong>, à revoir le ${encDate(c.n[0].pour)}</small>${c.n[0].txt ? `<small>${esc(c.n[0].txt)}</small>` : ""}</span></button>`).join("")}</div></section>` : "";
 }
 const ENC_PIL = [["nom", "Commercial"], ["evol", "Évolution du retard"], ["faits", "Actions sur 7\u00a0j"], ["jamais", "Sans action"], ["suites", "Suites en retard"], ["decider", "À décider"]];
 const encSigne = v => v === null ? "–" : (v > 0 ? "+" : "") + eur(Math.round(v));
 function encPilotage() {
   const d = encD(), l = encPilote_(d.clients, d.partis, d.avant, d.base, encAuj(), d.date).map(o => ({ ...o, nom: encNom(o.k) })), t = encTotal_(l);
   l.sort((a, b) => encSensP * (encTriP === "nom" ? a.nom.localeCompare(b.nom, "fr", { numeric: true }) : (a[encTriP] || 0) - (b[encTriP] || 0)) || b.suites - a.suites || b.ret - a.ret);
-  const cel = o => ENC_PIL.slice(1).map(([id]) => `<td class="${id === "evol" ? o.evol > 0 ? "bad" : "" : (id === "suites" || id === "decider") && o[id] ? "bad" : ""}">${id === "evol" ? encSigne(o.evol) : o[id].toLocaleString("fr-FR")}</td>`).join("");
+  const cel = o => ENC_PIL.slice(1).map(([id, nom]) => `<td data-l="${id === "evol" ? "" : nom}" class="${id === "evol" ? o.evol > 0 ? "bad" : "" : (id === "suites" || id === "decider") && o[id] ? "bad" : ""}">${id === "evol" ? encSigne(o.evol) : o[id].toLocaleString("fr-FR")}</td>`).join("");
   const prio = d.clients.map(c => [c, encEtat(c)]).filter(([, e]) => e.x || e.dec).sort((a, b) => !!b[1].dec - !!a[1].dec || b[1].retard - a[1].retard).slice(0, 5), h = (d.hist || []).slice(-6), vus = l.filter((o, i) => encReps || i < ENC_REPS);
   const tuile = (n, v, c) => `<div class="ek ${c || ""}"><small>${n}</small><b>${v.toLocaleString("fr-FR")}</b></div>`;
-  return `<div class="eks e4">${tuile("Actions sur 7 jours", t.faits)}${tuile("Clients sans action", t.jamais)}${tuile("Suites en retard", t.suites, t.suites ? "bad" : "")}${tuile("À décider", t.decider, t.decider ? "bad" : "")}</div>
+  return `${encTete(d.clients, d.clients.map(encEtat))}
+    <div class="eks e4">${tuile("Actions sur 7 jours", t.faits)}${tuile("Clients sans action", t.jamais)}${tuile("Suites en retard", t.suites, t.suites ? "bad" : "")}${tuile("À décider", t.decider, t.decider ? "bad" : "")}</div>
     ${encResultat()}
     ${prio.length ? `<h4>Les ${prio.length} clients à traiter en priorité</h4><div class="ectl">${prio.map(([c, e]) => encCarte(c, e, true)).join("")}</div>` : ""}
     <h4>Où en est chaque commercial</h4><div class="etw"><table class="etab epi"><thead><tr>${ENC_PIL.map(([id, nom]) => `<th scope="col" aria-sort="${encTriP !== id ? "none" : encSensP < 0 ? "descending" : "ascending"}"><button type="button" data-ep="${id}">${nom}<i aria-hidden="true">${encTriP !== id ? "↕" : encSensP < 0 ? "▼" : "▲"}</i></button></th>`).join("")}</tr></thead>
     <tbody>${vus.map(o => `<tr><th scope="row"><button type="button" data-ek="${esc(o.k)}">${esc(o.nom)}</button></th>${cel(o)}</tr>`).join("")}</tbody><tfoot><tr><th scope="row">Total</th>${cel(t)}</tr></tfoot></table></div>
     ${l.length > ENC_REPS ? `<button type="button" class="esuite" id="eReps" aria-expanded="${encReps}">${encReps ? "Replier le tableau" : `Voir les ${l.length} commerciaux`}</button>` : ""}
     <p class="hint ehint">« Sans action » : clients en retard sans aucune réponse notée. « Suites en retard » : la date prévue est passée. Touchez un commercial pour voir ses clients.</p>
-    ${h.length > 1 ? `<h4>Retard total, balance après balance</h4><div class="etw"><table class="etab"><thead><tr><th scope="col">Balance du</th><th scope="col">En retard</th><th scope="col">Clients</th></tr></thead><tbody>${[...h].reverse().map(x => `<tr><th scope="row">${encDate(x.d)}</th><td>${eur(Math.round(x.ret))}</td><td>${x.n.toLocaleString("fr-FR")}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+    ${h.length > 1 ? `<h4>Retard total, balance après balance</h4><div class="etw"><table class="etab ehb"><thead><tr><th scope="col">Balance du</th><td></td><th scope="col">En retard</th><th scope="col">Clients</th></tr></thead><tbody>${[...h].reverse().map(x => `<tr><th scope="row">${encDate(x.d)}</th><td aria-hidden="true"><i style="width:${Math.round(x.ret / Math.max(...h.map(y => y.ret), 1) * 100)}%"></i></td><td>${eur(Math.round(x.ret))}</td><td>${x.n.toLocaleString("fr-FR")}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
 }
 function encADecider() {
   const d = encD(), par = (a, b) => encEtat(b).retard - encEtat(a).retard, l = encDecide(d).sort(par), pris = d.clients.filter(c => c.n[0] && c.n[0].t === "decision" && encBilan_(c, d.base).retard).sort((a, b) => a.n[0].pour < b.n[0].pour ? -1 : 1);
   return `${encOk ? `<p class="pnone" role="status">${esc(encOk)}</p>` : ""}<p class="hint ehint">Un client arrive ici après une promesse non tenue ou deux relances sans résultat, quand la balance montre qu'il est toujours en retard. Touchez-le pour décider : le commercial verra votre décision dans son écran.</p>
     ${l.length ? `<div class="ectl">${l.map(c => encCarte(c, encEtat(c), true)).join("")}</div>` : `<p class="empty">Aucun client à décider.</p>`}
-    ${pris.length ? `<h4>Décisions en cours</h4><div class="ectl">${pris.map(c => `<button type="button" class="ecl" data-ec="${esc(c.id)}"><span class="et"><b>${esc(c.nom)}</b><small><strong>${esc(c.n[0].act)}</strong>, à revoir le ${encDate(c.n[0].pour)} · ${esc(encNom(c.com))}</small></span><span class="em"><b>${eur(encEtat(c).retard)}</b><small>en retard</small></span></button>`).join("")}</div>` : ""}`;
+    ${pris.length ? `<h4>Décisions en cours</h4><div class="ectl">${pris.map(c => `<button type="button" class="ecl" data-ec="${esc(c.id)}"><span class="et"><b>${esc(c.nom)}</b><small><strong>${esc(c.n[0].act)}</strong>, à revoir le ${encDate(c.n[0].pour)}</small><small>${esc(encNom(c.com))}</small></span><span class="em"><b>${eur(encEtat(c).retard)}</b>${encJauge(encEtat(c))}</span></button>`).join("")}</div>` : ""}`;
 }
 function encAFaire() {
   const { jour, faits, reste } = encJournee(), tot = faits + jour.length, suite = reste.length - encPlus;
-  return `<section class="ejr" aria-labelledby="eJt"><div class="ejh"><h3 id="eJt">À faire aujourd'hui</h3>${tot ? `<span>${plur(faits, "fait", "faits")} sur ${tot}</span>` : ""}</div>
-    ${tot ? `<p class="ejp" aria-hidden="true"><i style="width:${Math.round(faits / tot * 100)}%"></i></p>` : ""}
+  const cases = tot > 30 ? `<p class="ejp" aria-hidden="true"><i style="width:${Math.round(faits / tot * 100)}%"></i></p>` : `<p class="ejs" aria-hidden="true">${Array.from({ length: tot }, (_, i) => `<i class="${i < faits ? "ok" : i === faits ? "on" : ""}"></i>`).join("")}</p>`;
+  return `<section class="ehe" aria-labelledby="eJt"><div class="ehn"><h3 id="eJt">À faire aujourd'hui</h3>
+    ${jour.length ? `<p class="ehg">${plur(jour.length, "client", "clients")}</p><p>${eur(Math.round(encSum(jour, o => encBilan_(o.c, encD().base).retard)))} en retard${faits ? `, ${plur(faits, "client déjà vu", "clients déjà vus")}` : ""}</p>` : `<p class="ehg">Tout est fait</p><p>${faits ? "Merci, vos réponses sont notées." : "Aucun client à voir."}</p>`}${tot ? cases : ""}</div>
     ${encOk ? `<p class="pnone" role="status">${esc(encOk)}</p>` : ""}
-    ${jour.length ? `<p class="eobj"><b>${plur(jour.length, "client", "clients")} à traiter, ${eur(Math.round(encSum(jour, o => encBilan_(o.c, encD().base).retard)))} en retard</b></p>` : ""}
-    ${jour.length ? `<p class="hint ehint">Un appel suffit souvent. Notez la réponse et la prochaine action : le client sort de votre liste jusqu'à cette date.</p>${jour.map(o => encCarte(o.c, encEtat(o.c))).join("")}` : `<p class="ejv"><b>Tout est fait pour aujourd'hui.</b> ${faits ? "Merci, vos réponses sont notées." : "Aucun client à voir."}</p>`}
-    ${encPlus && reste.length ? `<h4>En avance sur la suite</h4>${reste.slice(0, encPlus).map(o => encCarte(o.c, encEtat(o.c))).join("")}` : ""}
-    ${reste.length ? `<p class="hint ehint">${plur(reste.length, "autre client en retard attend", "autres clients en retard attendent")} une première action.</p>${suite > 0 ? `<button type="button" id="ePlus">Voir les suivants</button>` : ""}` : ""}</section>`;
+    ${jour.length ? `<div class="ectl">${jour.map(o => encCarte(o.c, encEtat(o.c))).join("")}</div>` : ""}</section>
+    ${jour.length ? `<p class="hint ehint">Un appel suffit souvent. Notez la réponse et la prochaine action : le client sort de votre liste jusqu'à cette date.</p>` : ""}
+    ${encPlus && reste.length ? `<h4>En avance sur la suite</h4><div class="ectl">${reste.slice(0, encPlus).map(o => encCarte(o.c, encEtat(o.c))).join("")}</div>` : ""}
+    ${reste.length ? `<p class="hint ehint">${plur(reste.length, "autre client en retard attend", "autres clients en retard attendent")} une première action.</p>${suite > 0 ? `<button type="button" id="ePlus">Voir les suivants</button>` : ""}` : ""}`;
 }
 // Le retard d'un client par tranche. Un avoir ou un acompte se déduit de la dette la plus ancienne : la somme des quatre tranches est toujours égale au retard affiché
 function encTranches(c, retard) {
@@ -1797,14 +1815,14 @@ function encTableau() {
   // Les plus gros retards d'abord, puis le tri choisi ; le tableau est replié pour que la liste des clients reste à portée
   const somme = cl => { const es = cl.map(encEtat), t = [0, 0, 0, 0]; cl.forEach((c, i) => encTranches(c, es[i].retard).forEach((v, n) => { t[n] += v; }));
     return { du: encSum(es, e => e.du), ret: encSum(es, e => e.retard), t0: t[0], t1: t[1], t2: t[2], t3: t[3], voir: es.filter(e => e.x).length }; };
-  const cases = x => ENC_COLS.slice(1).map(([id]) => `<td class="${id === "t3" && x.t3 >= .5 ? "bad" : ""}">${id === "voir" ? x.voir.toLocaleString("fr-FR") : eur(Math.round(x[id]))}</td>`).join("");
+  const cases = x => ENC_COLS.slice(1).map(([id, nom]) => `<td data-l="${id === "ret" ? "" : nom}" class="${id === "t3" && x.t3 >= .5 ? "bad" : ""}">${id === "voir" ? x.voir.toLocaleString("fr-FR") : Math.round(x[id]) || !/^t/.test(id) ? eur(Math.round(x[id])) : `<span class="nul">0</span>`}</td>`).join("");
   const l = [...g].map(([k, cl]) => ({ k, nom: encNom(k), ...somme(cl) }))
     .sort((a, b) => encSens * (encTri === "nom" ? a.nom.localeCompare(b.nom, "fr", { numeric: true }) : a[encTri] - b[encTri]) || b.ret - a.ret || b.du - a.du);
   const vus = l.filter((x, i) => encReps || i < ENC_REPS || x.k === encCom);
-  return `<p class="hint ehint">Les jours de retard se comptent <b>après l'échéance</b> de la facture. Les quatre tranches additionnées donnent « En retard ».</p><div class="etw"><table class="etab edi"><thead><tr>${ENC_COLS.map(([id, nom]) => `<th scope="col" aria-sort="${encTri !== id ? "none" : encSens < 0 ? "descending" : "ascending"}"><button type="button" data-et="${id}">${nom}<i aria-hidden="true">${encTri !== id ? "↕" : encSens < 0 ? "▼" : "▲"}</i></button></th>`).join("")}</tr></thead><tbody>${vus.map(x =>
+  return `<h4>Par commercial</h4><div class="etw"><table class="etab edi"><thead><tr>${ENC_COLS.map(([id, nom]) => `<th scope="col" aria-sort="${encTri !== id ? "none" : encSens < 0 ? "descending" : "ascending"}"><button type="button" data-et="${id}">${nom}<i aria-hidden="true">${encTri !== id ? "↕" : encSens < 0 ? "▼" : "▲"}</i></button></th>`).join("")}</tr></thead><tbody>${vus.map(x =>
     `<tr class="${encCom === x.k ? "on" : ""}"><th scope="row"><button type="button" data-ek="${esc(x.k)}" aria-pressed="${encCom === x.k}">${esc(encNom(x.k))}</button></th>${cases(x)}</tr>`).join("")}</tbody><tfoot><tr><th scope="row">Total</th>${cases(somme(encD().clients))}</tr></tfoot></table></div>
     ${l.length > ENC_REPS ? `<button type="button" class="esuite" id="eReps" aria-expanded="${encReps}">${encReps ? "Replier le tableau" : `Voir les ${l.length} commerciaux`}</button>` : ""}
-    <p class="hint ehint">Touchez un titre de colonne pour trier, une seconde fois pour inverser. Touchez un commercial pour ne voir que ses clients. « À voir » : clients en retard qui attendent une action aujourd'hui, première action ou suite prévue.</p>`;
+    <details class="more emg"><summary>Lire ce tableau</summary><p class="hint ehint">Touchez un titre de colonne pour trier, une seconde fois pour inverser. Touchez un commercial pour ne voir que ses clients. Les jours de retard se comptent après l'échéance de la facture, et les quatre tranches additionnées donnent « En retard ». « À voir » : clients en retard qui attendent une action aujourd'hui, première action ou suite prévue.</p></details>`;
 }
 /* ---------- « Voir comme… » : la direction contrôle ce que reçoit chaque compte ----------
    Le script refait le tri du compte choisi, avec le même code que pour lui : l'app ne filtre rien elle-même. */
@@ -1843,15 +1861,14 @@ function encVieux() {
 function encHome() {
   if (!encSrv && encRelie()) { // la vraie source est en cours de lecture : ne pas montrer l'exemple à la place
     $("eBody").innerHTML = encEtape ? `<p class="empty" role="status">${encEtape}</p>` : `${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}<div class="eact"><button type="button" class="primary" id="eLire">Réessayer</button><button type="button" id="eEx">Revenir à l'exemple</button></div>`; return; }
-  const cherche = $("eq") ? $("eq").value : "", l = encVus(), es = l.map(encEtat), nr = es.filter(e => e.retard).length, tuile = (n, v, c) => `<div class="ek ${c || ""}"><small>${n}</small><b>${v}</b></div>`;
+  const cherche = $("eq") ? $("eq").value : "", l = encVus(), es = l.map(encEtat), nr = es.filter(e => e.retard).length;
   $("eBody").innerHTML = `${encBandeau()}<div id="eEnv">${encEtatEnvoi()}</div>${encVieux()}${encSrv && encErr ? `<p class="shwarn" role="alert">${esc(encErr)} Les chiffres affichés sont ceux de la lecture précédente.</p>` : ""}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">${encD().role === "direction" ? "Mes clients" : "Vue commercial"}</button><button type="button" data-ev="1" aria-pressed="${encDir}">${encD().role === "direction" ? "Vision direction" : "Vue direction"}</button></div>` : ""}
     ${encDir ? encD().role === "direction" ? `<div class="edir"><h3>Vision direction</h3><p>Tous les clients de tous les commerciaux. Seule la direction voit cet écran.</p>${encSrv && encSrv.comptes && !encComme ? `<button type="button" id="eComme">Voir comme un commercial…</button>` : ""}</div>` : "" : encAFaire() + encConsignes() + (encD().gestion ? encResultat() : "")}
-    ${encDir && encD().gestion ? `<div class="seg eong" role="group" aria-label="Vision direction">${[["pilote", "Pilotage"], ["decider", "À décider (" + encDecide(encD()).length + ")"], ["clients", "Clients"]].map(([k, n]) => `<button type="button" data-eo="${k}" aria-pressed="${encOng === k}">${n}</button>`).join("")}</div>` : ""}
-    ${encDir && encD().gestion && encOng !== "clients" ? (encOng === "pilote" ? encPilotage() : encADecider()) + encSource() : `<div class="eks">${tuile("Encours total", eur(Math.round(encSum(es, e => e.du))))}${tuile("En retard" + encMinimum(), eur(Math.round(encSum(es, e => e.retard))), "bad")}${tuile("Clients en retard", nr.toLocaleString("fr-FR") + " sur " + l.length.toLocaleString("fr-FR"))}</div>
-    ${encDir ? encTableau() : ""}
+    ${encDir && encD().gestion ? `<div class="chips eong" role="group" aria-label="Vision direction">${[["pilote", "Pilotage"], ["decider", "À décider", encDecide(encD()).length], ["clients", "Clients"]].map(([k, n, nb]) => `<button type="button" data-eo="${k}" aria-pressed="${encOng === k}">${n}${nb ? `<i class="pas">${nb}</i>` : ""}</button>`).join("")}</div>` : ""}
+    ${encDir && encD().gestion && encOng !== "clients" ? (encOng === "pilote" ? encPilotage() : encADecider()) + encSource() : `${encDir ? encTete(l, es) + encTableau() + "<h4>Les clients</h4>" : `<h4>Tous mes clients</h4><section class="eres"><p><b>${eur(Math.round(encSum(es, e => e.retard)))}</b> en retard${encMinimum()}, sur ${eur(Math.round(encSum(es, e => e.du)))} d'encours</p>${encBarre(encSomme(l, es))}</section>`}
     <input id="eq" type="search" placeholder="Nom ou code client" aria-label="Rechercher un client" autocomplete="off">
     <div class="seg hz efil" role="group" aria-label="Filtre"><button type="button" data-ef="0" aria-pressed="${!encTous}">En retard (${nr.toLocaleString("fr-FR")})</button><button type="button" data-ef="1" aria-pressed="${encTous}">Tous (${l.length.toLocaleString("fr-FR")})</button></div>
-    <div id="eList"></div>${encSource()}
+    <div id="eList" class="ectl"></div>${encSource()}
     ${encDir ? "" : `<button type="button" class="linkbtn" id="eMailB" aria-expanded="${encMail}">${encMail ? "Masquer" : "Voir"} l'e-mail du matin</button>
       ${encMail ? `<div class="quote"><b>Encours : ${plur(encJournee().jour.length || 1, "client", "clients")} à voir aujourd'hui</b>Bonjour,
 
@@ -1865,26 +1882,27 @@ function encTexte(c) {
   return e.niv < 2 ? `Bonjour,\n\nSauf erreur de notre part, votre compte présente un solde échu de ${s} qui ne nous est pas encore parvenu.\n\nSi le règlement est déjà parti, merci de ne pas tenir compte de ce message. Sinon, pouvez-vous nous indiquer la date prévue ?\n\nBien cordialement,\nVotre commercial LIDIS`
     : `Bonjour,\n\nVotre compte présente un solde échu de ${s}, toujours en attente de règlement.\n\nPouvez-vous nous confirmer la date du règlement, ou nous appeler si un point vous pose problème ? Nous chercherons une solution ensemble.\n\nBien cordialement,\nVotre commercial LIDIS`;
 }
+const ENC_IC = { contact: trait('<path d="M14 6h7l4 10-5 4c2 4 5 7 9 9l4-5 9 4v8c0 3-2 5-5 5C20 41 7 28 7 13c0-4 3-7 7-7z"/>'), promesse: trait('<path d="M7 11h34v30H7zM7 20h34M16 6v9M32 6v9M17 31l5 5 9-10"/>'), litige: trait('<path d="M24 6 44 41H4zM24 19v10M24 35v.5"/>'), decision: trait('<path d="M24 5 40 11v13c0 9-7 15-16 19C15 39 8 33 8 24V11zM17 24l5 5 9-10"/>') };
 const encPeut = () => encDir && !encComme && !!encD().gestion && encD().role !== "commercial"; // le script vérifie aussi que seule la direction décide
 function encFiche() {
   const c = encNomC(), e = encEtat(c), f = encForm, base = encD().base, ages = [0, 31, 61, 91], fins = [30, 60, 90, Infinity];
-  const sit = i => base === "echeance" || ages[i] > c.max ? ["en retard", e.niv === 2 ? "bad" : "mid"] : fins[i] <= c.max ? ["pas encore dû", ""] : ["peut-être échu", ""];
-  const noms = base === "echeance" ? ["Échu de 1 à 30 j", "Échu de 31 à 60 j", "Échu de 61 à 90 j", "Échu de plus de 90 j"] : ["Moins de 30 jours", "31 à 60 jours", "61 à 90 jours", "Plus de 90 jours"];
+  const sit = i => ages[i] > c.max ? ["en retard", e.niv === 2 ? "bad" : "mid"] : fins[i] <= c.max ? ["pas encore dû", ""] : ["peut-être échu", ""];
+  const noms = ["Moins de 30 jours", "31 à 60 jours", "61 à 90 jours", "Plus de 90 jours"];
   const lignes = c.t.map((v, i) => v ? `<tr><th scope="row">${noms[i]}</th><td>${eur(v)}</td><td class="${v < 0 ? "" : sit(i)[1]}">${v < 0 ? "avoir ou acompte" : sit(i)[0]}</td></tr>` : "").join("") + (c.non ? `<tr><th scope="row">Pas encore échu</th><td>${eur(c.non)}</td><td></td></tr>` : "");
   const revient = f && (f.t === "decision" ? (f.act === "Livraisons à bloquer" ? "L'app ne bloque rien : faites-le dans l'ERP. " : "") + "Le commercial verra cette décision dans son écran, et le client reviendra dans sa liste à cette date s'il est toujours en retard." : f.t === "promesse" ? "Ce client reviendra dans votre liste le lendemain de cette date si le règlement n'est pas arrivé." : "Ce client reviendra dans votre liste à cette date s'il est toujours en retard.");
-  $("eBody").innerHTML = `${encBandeau()}<div class="efh">${encDot(e.niv)}<div><h3>${esc(c.nom)}</h3><small>${esc(c.id)} · ${esc(encNom(c.com))}</small></div></div>
-    <p class="ewhy ${ENC_NIV[e.niv][0]}">${ENC_NIV[e.niv][1]}${e.retard ? " : " + esc(e.why) : ""}</p>
-    <div class="eks two"><div class="ek"><small>Encours</small><b>${eur(e.du)}</b></div><div class="ek bad"><small>En retard${encMinimum()}</small><b>${eur(e.retard)}</b></div></div>
+  const ps = c.t.map(v => Math.max(0, v)), av = encRond_(c.t.concat(c.non || 0).reduce((t, v) => t + Math.min(0, v), 0)), motif = e.dec ? (encPeut() ? "À décider : " : "Transmis à la direction : ") + e.dec : e.quoi;
+  $("eBody").innerHTML = `${encBandeau()}<section class="ehe"><div class="ehn">${encDot(e.niv)}<h3>${esc(c.nom)}</h3><p>${esc(c.id)}, ${esc(encNom(c.com))}</p><p class="ehg">${eur(e.retard || e.du)}</p><p>${e.retard ? `en retard${encMinimum()}, sur ${eur(e.du)} d'encours` : "d'encours, aucun retard constaté"}</p></div>
+    ${encSur() ? encBarre(ps, Math.max(0, c.non || 0), av) : ""}${e.retard ? `<p class="ewhy ${ENC_NIV[e.niv][0]}">${esc(motif)}</p>` : ""}</section>
+    <p class="hint ehint">Délai de paiement : ${esc((c.delai || "").trim() || "non indiqué, 30 jours retenus")}.${base === "facture" ? " La balance donne l'âge des factures, pas leur échéance : le retard affiché est un minimum." : ""}</p>
     ${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}
-    ${encComme ? `<p class="hint ehint">Lecture seule : ici, le commercial note la réponse du client.</p>` : `${e.dec ? `<p class="etr"><b>${encPeut() ? "À décider" : "Transmis à la direction"}</b> : ${esc(e.dec)}</p>` : ""}<h4>${encPeut() ? "Réponse du client, ou décision" : "Qu'a répondu le client ?"}</h4><div class="eact ert">${Object.keys(ENC_T).filter(k => k !== "decision" || encPeut()).map(k => `<button type="button" data-en="${k}" aria-pressed="${!!f && f.t === k}">${ENC_T[k][0]}</button>`).join("")}</div>
+    ${encComme ? `<p class="hint ehint">Lecture seule : ici, le commercial note la réponse du client.</p>` : `<h4>${encPeut() ? "Réponse du client, ou décision" : "Qu'a répondu le client ?"}</h4><div class="ert">${Object.keys(ENC_T).filter(k => k !== "decision" || encPeut()).map(k => `<button type="button" data-en="${k}" aria-pressed="${!!f && f.t === k}">${ENC_IC[k]}<span>${ENC_T[k][0]}</span></button>`).join("")}</div>
     ${f ? `<div class="efm">${f.t === "promesse" ? "" : `<p class="eqa" id="eQa">${f.t === "decision" ? "Que décidez-vous ?" : "Quelle est la prochaine action ?"}</p><div class="cchips" role="group" aria-labelledby="eQa">${ENC_ACTIONS[f.t].map(a => `<button type="button" data-eac="${esc(a)}" aria-pressed="${f.act === a}">${a}</button>`).join("")}</div>`}
       <label class="fl"><span>${f.t === "promesse" ? "Date de règlement promise" : `${f.t === "decision" ? "À revoir le" : "À faire le"}${encMax_(f.t, f.act) ? ` (dans ${encMax_(f.t, f.act)} jours au plus)` : ""}`}</span><input type="date" id="eDt" value="${esc(f.pour)}" min="${encIso(encMin(f.t))}" max="${encIso(encMax_(f.t, f.act) || 90)}"></label>
       <label class="fl"><span>${ENC_T[f.t][2]}</span><input id="eCm" autocomplete="off" maxlength="200" value="${esc(f.txt)}"></label><p class="hint ehint">${revient}</p>
       <button type="button" class="primary wide" data-ea="ok">Enregistrer</button></div>` : ""}
-    `}<h4>${encSur() ? "Détail de l'encours" : "Ancienneté des factures"}</h4><div class="etw"><table class="etab"><thead><tr><th scope="col">${encSur() ? "Échéance" : "Âge"}</th><th scope="col">Montant</th><th scope="col">Situation</th></tr></thead><tbody>${lignes}</tbody></table></div>
-    <p class="hint ehint">Délai de paiement : ${esc((c.delai || "").trim() || "non indiqué, 30 jours retenus")}.${base === "facture" ? " La balance donne l'âge des factures, pas leur échéance : le retard affiché est un minimum." : ""}</p>
+    `}${encSur() ? "" : `<h4>Ancienneté des factures</h4><div class="etw"><table class="etab"><thead><tr><th scope="col">Âge</th><th scope="col">Montant</th><th scope="col">Situation</th></tr></thead><tbody>${lignes}</tbody></table></div>`}
     ${e.retard ? `<details class="more emg"><summary>Message à envoyer au client</summary><textarea class="lkta" id="eTxt" rows="11" aria-label="Message au client">${esc(encTexte(c))}</textarea><div class="eact">${!isDesktop() && navigator.share ? `<button type="button" data-ea="part">Envoyer par une autre appli</button>` : ""}<button type="button" data-ea="cop">Copier le texte</button></div><p class="hint" id="eCop" role="status"></p></details>` : ""}
-    <h4>Historique</h4>${c.n.length ? `<ul class="nl">${c.n.map(x => `<li class="ehi"><b>${ENC_T[x.t][1]}${x.t === "promesse" ? " pour le " + encDate(x.pour) : ""}</b>${x.t !== "promesse" && x.act ? `<small><strong>${esc(x.act)}${x.pour ? " le " + encDate(x.pour) : ""}</strong></small>` : ""}<small>${encDate(x.le)}${x.par ? " · " + esc(x.par) : ""}${x.txt ? " · " + esc(x.txt) : ""}${x.ref && encSrv ? " · en attente d'enregistrement" : ""}</small></li>`).join("")}</ul>` : `<p class="hint ehint">Aucune réponse notée pour ce client.</p>`}`;
+    <h4>Historique</h4>${c.n.length ? `<ul class="ehl">${c.n.map(x => `<li><b>${ENC_T[x.t][1]}${x.t === "promesse" ? " pour le " + encDate(x.pour) : ""}</b>${x.t !== "promesse" && x.act ? `<small><strong>${esc(x.act)}${x.pour ? " le " + encDate(x.pour) : ""}</strong></small>` : ""}${x.txt ? `<small>« ${esc(x.txt)} »</small>` : ""}<small>Noté le ${encDate(x.le)}${x.par ? " par " + esc(x.par) : ""}${x.ref && encSrv ? ", en attente d'enregistrement" : ""}</small></li>`).join("")}</ul>` : `<p class="hint ehint">Aucune réponse notée pour ce client.</p>`}`;
 }
 const encDraw = () => { if ($("encv").classList.contains("hidden")) return; $("eQuoi").textContent = encSrv ? (encSrv.reel ? ", avec de vrais clients : ne montrez pas cet écran." : " : clients et montants inventés.") : encRelie() ? "." : " : clients et montants inventés."; $("eInfo").textContent = encSrv || !encRelie() ? "Balance du " + encDate(encD().date) + encD().date.replace(/^(\d{4}).*/, "/$1") : ""; if (encCtl && !encComme) encControle(); else if (encId !== null && encNomC()) encFiche(); else encHome(); };
 const ENC_ERR = {
@@ -2082,7 +2100,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.53";
+const APPV = "v2.54";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
