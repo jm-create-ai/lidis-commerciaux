@@ -1745,7 +1745,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.27";
+const APPV = "v2.28";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2022,9 +2022,9 @@ const telOk = s => digits(s).length >= 10;
 // Photo prise avec la tablette : réduite (1600 px) et compressée en JPEG pour l'envoi
 function readPhoto(file, max = 1600) {
   return new Promise((ok, ko) => {
-    if (file.type === "application/pdf") {
+    if (file.type === "application/pdf" || /\.pdf$/i.test(file.name || "")) {
       if (file.size > 8e6) return ko(new Error("PDF trop lourd (8 Mo maximum)."));
-      const r = new FileReader(); r.onload = () => ok({ name: file.name, type: file.type, data: r.result }); r.onerror = () => ko(r.error); r.readAsDataURL(file); return;
+      const r = new FileReader(); r.onload = () => ok({ name: file.name, type: "application/pdf", data: String(r.result).replace(/^data:[^;,]*/, "data:application/pdf") }); r.onerror = () => ko(r.error); r.readAsDataURL(file); return;
     }
     const url = URL.createObjectURL(file), img = new Image();
     img.onload = () => {
@@ -2202,7 +2202,8 @@ const photo = (k, label, req, pdf) => {
   const p = dCur.ph[k];
   return `<div class="ph"><div class="phl"><b>${label}${req ? " *" : ""}</b>${p ? `<small>✓ ${p.type === "application/pdf" ? esc(p.name) : "photo enregistrée"}</small>` : "<small>Pas encore fournie</small>"}</div>
     ${p && p.type !== "application/pdf" ? `<img src="${p.data}" alt="">` : ""}
-    <label class="phb"><input type="file" accept="image/*${pdf ? ",application/pdf" : ""}" ${pdf ? "" : 'capture="environment"'} data-ph="${k}" hidden>${p ? "Reprendre" : pdf ? "Photo ou fichier" : "Prendre en photo"}</label>
+    <label class="phb${p ? " alt" : ""}"><input type="file" accept="image/*" capture="environment" data-ph="${k}" hidden>${p && p.type !== "application/pdf" ? "Reprendre" : "Prendre en photo"}</label>
+    <label class="phb alt"><input type="file" accept="image/*${pdf ? ",application/pdf" : ""}" data-ph="${k}" data-src="fichier" hidden>${pdf ? "Choisir un fichier" : "Choisir une photo"}</label>
     ${p ? `<button type="button" class="phx" data-phx="${k}" aria-label="Retirer">✕</button>` : ""}</div>`;
 };
 const adr = (p, label) => `<h4>${label}</h4>${inp(p + "Adresse", "Adresse", { req: 1 })}${inp(p + "Cp", "Code postal", { req: 1, im: "numeric", half: 1 })}${inp(p + "Ville", "Ville", { req: 1, half: 1 })}`;
@@ -2311,7 +2312,7 @@ function stepHtml(n) {
     ${tog("reglOk", "Le client a pris connaissance de ces conditions *")}
     <h4>Mode de règlement *</h4>${chips("mode", ["Virement", "Prélèvement"])}
     <h4>RIB *</h4>${inp("titulaire", "Titulaire du compte", { req: 1 })}${inp("iban", "IBAN", { req: 1, ph: "FR76 …" })}<p class="hint" id="cIbanMsg">${f.iban ? (ibanOk(f.iban) ? "✓ IBAN valide" : "IBAN incorrect : vérifiez la saisie.") : ""}</p>${inp("bic", "BIC", { half: 1 })}
-    ${photo("rib", "Photo du RIB", true)}`;
+    ${photo("rib", "RIB (photo ou PDF)", true, true)}`;
   if (n === 2) return `<h3>Horaires et livraison</h3>
     <div id="cHor">${horHtml()}</div>
     ${photo("devanture", "Photo de la devanture", true)}${photo("porte", "Photo de la porte de livraison (si différente)")}
@@ -2359,7 +2360,7 @@ function missing(n) {
     if (!f.facIdem) need(f.facSociete, "nom de société à facturer");
     if (!f.facIdem) need(f.facAdresse && f.facCp && f.facVille, "adresse de facturation");
     need(f.reglOk, "conditions de règlement acceptées"); need(f.mode, "mode de règlement"); need(f.titulaire, "titulaire du compte");
-    need(ibanOk(f.iban), "IBAN valide"); need(dCur.ph.rib, "photo du RIB");
+    need(ibanOk(f.iban), "IBAN valide"); need(dCur.ph.rib, "RIB (photo ou fichier)");
   } else if (n === 2) {
     if (horManque(f).length) m.push("horaires d'ouverture (" + horManque(f).join(", ").toLowerCase() + ")");
     need((f.creneaux || []).length, "moment de livraison"); need(dCur.ph.devanture, "photo de la devanture");
