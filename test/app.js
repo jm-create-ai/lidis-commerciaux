@@ -1752,7 +1752,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.37";
+const APPV = "v2.38";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2064,7 +2064,7 @@ $("dossiers").onclick = e => {
   if (kbisOuvert(d)) return askKbis(d);
   if (d.status === "envoye") {
     alert2(""); $("mt").textContent = kbisNom(d);
-    $("mBody").innerHTML = `<p>Dossier envoyé le ${new Date(d.sentAt).toLocaleString("fr-FR")}. Les pièces et la signature ont été effacées de la tablette.</p>${suiviHtml(d)}`; return;
+    $("mBody").innerHTML = `<p>Dossier envoyé le ${new Date(d.sentAt).toLocaleString("fr-FR")}. Les pièces et la signature ont été effacées de la tablette.</p>${envoisHtml(d.envois)}${suiviHtml(d)}`; return;
   }
   if (d.status === "attente" || d.status === "erreur") return askSend(d);
   openClient(d);
@@ -2076,11 +2076,11 @@ function askSend(d) {
   $("ok").textContent = "Fermer"; $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
   const suivre = envoi => {
     envoiVue($("mBody"), "Envoi du dossier"); const vue = $("mBody").firstElementChild;
-    envoi.then(() => { if (vue.isConnected) dessine(); }); // fenêtre fermée ou remplacée entre-temps : rien à afficher
+    envoi.then(() => { if (vue.isConnected) dessine(); oublierAdresse(d); }); // fenêtre fermée ou remplacée entre-temps : rien à afficher
   };
   const dessine = () => {
-    if (d.status === "envoye") { $("mBody").innerHTML = `<div class="done"><h3>✓ Dossier envoyé</h3><p>L'entrepôt et la livraison l'ont reçu${d.clientMail ? `, et le client reçoit par e-mail ${d.clientMail}` : ""}.</p></div>`; return; }
-    $("mBody").innerHTML = (d.status === "erreur" ? d.errCo ? `<p>La connexion à Google est à refaire : elle sera demandée à l'envoi.</p>` : motifHtml(d.err) : `<p>Ce dossier est complet. Il partira dès qu'il y a du réseau.</p>`)
+    if (d.status === "envoye") { $("mBody").innerHTML = `<div class="done"><h3>✓ Dossier envoyé</h3>${envoisHtml(d.envois) || `<p>L'entrepôt et la livraison l'ont reçu${d.clientMail ? `, et le client reçoit par e-mail ${d.clientMail}` : ""}.</p>`}</div>`; return; }
+    $("mBody").innerHTML = (d.status === "erreur" ? d.errCo ? `<p>La connexion à Google est à refaire : elle sera demandée à l'envoi.</p>` : motifHtml(d.err) + partiels(d) : `<p>Ce dossier est complet. Il partira dès qu'il y a du réseau.</p>`)
       + `<div class="mrow"><button class="primary" id="dSendNow">Envoyer maintenant</button><button id="dEdit">Modifier</button></div><p class="shmsg" id="dMsg" role="status"></p>`;
     $("dSendNow").onclick = () => { if (!navigator.onLine) { $("dMsg").textContent = "Pas de réseau pour l'instant."; return; } suivre(sendDossier(d, true)); };
     $("dEdit").onclick = () => { $("ok").onclick(); d.status = "brouillon"; dSave(); openClient(d); };
@@ -2095,6 +2095,10 @@ function envoiVue(box, titre) {
   const p = box.querySelector(".envoi p");
   setTimeout(() => { if (p.isConnected) p.textContent = "Toujours en cours : les photos et les PDF sont lourds. Gardez l'app ouverte."; }, 20000);
 }
+// Qui a reçu quoi : compte rendu du script, e-mail par e-mail. Le client peut voir cet écran : rien d'interne ici.
+const envoisHtml = l => !l || !l.length ? "" : `<ul class="recus">${l.map(e => `<li class="${e.ok ? "ok" : "ko"}"><b>${esc(e.qui)}</b><span>${esc(e.quoi)}</span>`
+  + (e.ok ? `<em>Envoyé${e.a ? " à " + esc(e.a) : ""}</em>${TEST && e.prevu ? `<small>Dans la vraie app : ${esc(e.prevu)}</small>` : ""}`
+    : `<em>Non envoyé${e.prevu ? " à " + esc(e.prevu) : ""}</em>${e.erreur ? `<small>${esc(/invalid|incorrect|non valide/i.test(e.erreur) ? "Adresse refusée." : "Google a refusé cet e-mail.")} Le dossier est bien créé : envoyez-lui le récapitulatif et les CGV vous-même.</small>` : ""}`) + "</li>").join("")}</ul>`;
 // Raison d'un échec, en clair. Le texte technique reste disponible, replié.
 const MOTIFS = [
   [/^autorisation|googleapis\.com\/auth|pas autorisé à appeler|permission to call/i, "Le script LIDIS n'a pas encore le droit de ranger le dossier dans le Drive. Prévenez le responsable de l'app, puis renvoyez le dossier."],
@@ -2109,6 +2113,8 @@ function motifEnvoi(err) {
   return t && t.length < 90 && !/https?:|exception|error|json|token/i.test(t) ? t.replace(/\.$/, "") + "." : "Le serveur n'a pas pu enregistrer l'envoi. Réessayez dans quelques minutes.";
 }
 const motifHtml = (err, titre = "<b>L'envoi n'a pas abouti.</b> ") => { const m = motifEnvoi(err), t = String(err || ""); return `<p>${titre}${esc(m)}</p>${t && t.replace(/\.$/, "") !== m.replace(/\.$/, "") ? `<details class="tech"><summary>Détail technique</summary><p>${esc(t)}</p></details>` : ""}`; };
+// Envoi interrompu : ce qui est déjà parti ne repartira pas
+const partiels = d => (d.envois || []).some(e => e.ok) ? `<p>Une partie des e-mails est déjà partie. Le prochain envoi ne fera que le reste.</p>${envoisHtml(d.envois)}` : "";
 // Envoi au script. Réseau coupé en route (l'iPhone dit « Load failed ») : un second essai, sans risque de doublon car le script reconnaît l'identifiant.
 async function posteScript(corps) {
   for (let essai = 1; ; essai++) {
@@ -2568,7 +2574,7 @@ $("cNext").onclick = async () => {
   const enreg = dSave(), envoi = sendDossier(d, true);
   envoiEcran();
   try { await enreg; } catch (e) { reportError("Dossier client", e); }
-  envoiFini(d, site, await envoi);
+  envoiFini(d, site, await envoi); oublierAdresse(d);
 };
 function envoiEcran() {
   envoiVue($("cBody"), "Envoi du dossier"); document.querySelector(".cbody").scrollTop = 0;
@@ -2579,16 +2585,18 @@ function envoiFini(d, site, sent) {
   if (dCur !== d) return; // écran quitté pendant l'envoi
   $("cNext").disabled = false;
   $("cBody").innerHTML = sent
-    ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti à l'entrepôt de ${esc(site)}.</li><li>La fiche livraison est partie à son équipe de livraison.</li>${d.clientMail ? `<li>Le client reçoit par e-mail ${d.clientMail}.</li>` : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
+    ? `<div class="done"><h3>✓ Dossier envoyé</h3>${d.envois && d.envois.length ? envoisHtml(d.envois) + `<p>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</p>` : `<ul><li>Le dossier complet est parti à l'entrepôt de ${esc(site)}.</li><li>La fiche livraison est partie à son équipe de livraison.</li>${d.clientMail ? `<li>Le client reçoit par e-mail ${d.clientMail}.</li>` : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul>`}<p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
       ${kbisOuvert(d) ? `<div class="kbis"><p><b>Il manque le Kbis</b><small>Ajoutez-le dès que vous l'avez, depuis « Mes dossiers clients ». L'app vous le rappellera.</small></p><div><button type="button" class="primary" id="cKbisMail">Le demander au client par e-mail</button></div></div>` : ""}`
     : navigator.onLine
-    ? `<div class="done att"><h3>Le dossier n'est pas encore parti</h3>${d.errCo ? "<p>La connexion à Google est à refaire. Touchez le bouton : le dossier partira juste après.</p>" : motifHtml(d.err, "")}<button type="button" class="primary wide" id="cRenvoi">${d.errCo ? "Se reconnecter et envoyer" : "Réessayer l'envoi"}</button><p class="hint" style="margin:12px 0 0">Tout est enregistré sur l'appareil. Vous pouvez aussi l'envoyer plus tard, depuis « Création client ».</p></div>`
+    ? `<div class="done att"><h3>Le dossier n'est pas encore parti</h3>${d.errCo ? "<p>La connexion à Google est à refaire. Touchez le bouton : le dossier partira juste après.</p>" : motifHtml(d.err, "") + partiels(d)}<button type="button" class="primary wide" id="cRenvoi">${d.errCo ? "Se reconnecter et envoyer" : "Réessayer l'envoi"}</button><p class="hint" style="margin:12px 0 0">Tout est enregistré sur l'appareil. Vous pouvez aussi l'envoyer plus tard, depuis « Création client ».</p></div>`
     : `<div class="done att"><h3>Dossier enregistré, en attente d'envoi</h3><p>Pas de réseau pour l'instant.</p><p class="hint">Il partira à la prochaine mise à jour avec du réseau. Vous le retrouvez dans « Création client ».</p></div>`;
-  if ($("cRenvoi")) $("cRenvoi").onclick = async () => { const envoi = sendDossier(d, true); envoiEcran(); envoiFini(d, site, await envoi); };
+  if ($("cRenvoi")) $("cRenvoi").onclick = async () => { const envoi = sendDossier(d, true); envoiEcran(); envoiFini(d, site, await envoi); oublierAdresse(d); };
   if ($("cKbisMail")) $("cKbisMail").onclick = () => kbisMail(d);
   $("cErr").textContent = ""; $("cPrev").classList.add("hidden"); $("cNext").textContent = "Terminer"; $("cNext").onclick = () => { $("cNext").onclick = nextHandler; history.back(); };
 }
 const nextHandler = $("cNext").onclick;
+// Adresse du client montrée à la fin de l'envoi, puis retirée du résumé gardé sur l'appareil
+function oublierAdresse(d) { if (d.status !== "envoye" || !d.envois) return; d.envois = d.envois.map(e => { if (e.qui !== "Client") return e; const { a, prevu, ...x } = e; return x; }); dSave(); }
 
 // SIRET : annuaire officiel des entreprises (API publique, sans clé)
 async function siretLookup() {
@@ -2710,6 +2718,7 @@ async function dossierEnvoi(d, interactive) {
       f: Object.fromEntries(Object.entries(d.f).filter(([k]) => !k.startsWith("_"))), ph: d.ph, sig: d.sig, gps: d.gps,
       cgv: d.cgv || null, reglement: CL.reglement, appv: APPV };
     const j = await posteScript({ token: tok, action: "dossier", dossier: payload });
+    if (j) d.envois = Array.isArray(j.envois) ? j.envois : [];
     if (j && j.error === "auth") jetonRefuse();
     if (!j || !j.ok) throw new Error(j && j.error ? j.error + (j.detail ? " : " + j.detail : "") : "réponse invalide");
     if (!j.folder) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
