@@ -304,6 +304,10 @@ body[data-view=home] .hsearch{display:flex}
 .entr .cchips:has([aria-pressed=true]) button{border-color:var(--line)!important}.entr .cchips button[aria-pressed=true]{background:var(--navy)!important;border-color:var(--navy)!important;color:#fff}.entr button[aria-pressed=true]::before{content:"✓ "}
 .entr.manque{outline:3px solid #b3261e;outline-offset:4px;border-radius:var(--r)}
 #cEntr{display:inline-block;margin-top:5px;padding:1px 9px;border-radius:var(--tag);background:#fff;color:var(--navy);font-style:normal;font-size:14px;font-weight:800}#cEntr.att{background:var(--gold)}
+/* Qui a reçu chaque e-mail */
+#cBody .recus,.recus{list-style:none;margin:0 0 14px;padding:0}.recus li{position:relative;padding:12px 0 12px 38px;border-top:1px solid var(--line)}.recus li::before{content:"✓";position:absolute;left:0;top:13px;width:24px;height:24px;border-radius:50%;background:#1f6b3a;color:#fff;font-size:14px;line-height:24px;font-weight:800;text-align:center}
+.recus b,.recus span,.recus em,.recus small{display:block;overflow-wrap:anywhere}.recus b{color:var(--navy)}.recus span{font-size:15px}.recus em{font-style:normal;font-weight:700;font-size:15px;margin-top:3px}.recus small{font-size:14px;color:var(--mute)}
+.recus .ko{border-top-color:#b3261e}.recus .ko::before{content:"!";background:#b3261e}.recus .ko em{color:#b3261e}
 /* Envoi en cours : les chevrons du logo défilent sur la réglette */
 .envoi{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px}#cBody>.envoi{margin-top:16px}.envoi h3{margin:0 0 14px;font-size:20px;color:var(--navy);font-weight:800}.envoi p{margin:14px 0 0}#mBody>.envoi,#mBody>.done{background:none;border:0;padding:4px 0 20px}#mBody>.done h3{margin:0 0 8px}#mBody>.done p{margin:0}
 .convoi{height:26px;background:var(--navy);border-radius:var(--tag);overflow:hidden}.convoi i{display:block;height:100%;width:calc(100% + 32px);margin-left:-32px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='26'%3E%3Cpath d='M6 5h7l7 8-7 8H6l7-8z' fill='%23fff' fill-opacity='.85'/%3E%3C/svg%3E") repeat-x;animation:convoi .9s linear infinite}
