@@ -1745,7 +1745,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.26";
+const APPV = "v2.27";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1980,13 +1980,14 @@ const CL = {
   sites: ["Bordeaux", "Hautefort", "Montauban"], // le script envoie le dossier à l'adresse du site choisi
   activites: ["Boulangerie", "Alimentation", "Tabac", "Station", "GMS", "Autres"],
   jours: ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"],
-  creneaux: ["Comme les horaires d'ouverture", "Avant 7 h", "7 h – 10 h", "10 h – 12 h", "12 h – 14 h", "14 h – 17 h", "Après 17 h"],
+  horaires: ["7h-19h", "8h-20h", "7h-13h", "7h-13h / 15h-19h", "8h-12h / 14h-18h", "24h/24"], // les plus courants, à toucher puis à ajuster
+  creneaux: ["Comme les horaires d'ouverture", "Avant l'ouverture", "Le matin", "L'après-midi"],
   consignes: ["Code / digicode", "Interphone", "Accès poids lourd difficile", "Stationnement difficile", "Livrer en réserve", "Chambre froide", "Reprise palettes"],
   qualites: ["Gérant", "Responsable", "Directeur", "Associé"],
   // Rappels affichés à l'étape 2 (non modifiables par le commercial). Délai : article 9.1 des CGV, à garder identique
   reglement: ["Règlement par virement ou prélèvement", "LCR non acceptée", "Paiement à 30 jours à compter de la date d'émission de la facture",
     "Acompte de 50 % par virement pour une première commande d'au moins 1 000 € TTC"],
-  steps: ["Client", "Adresses & règlement", "Livraison", "E-mails & site", "Récapitulatif", "Pièces & signature"]
+  steps: ["Client", "Adresses & règlement", "Horaires & livraison", "E-mails & site", "Récapitulatif", "Pièces & signature"]
 };
 let dossiers = [], dCur = null, dStep = 0, dRetour = false; // dRetour : une étape est corrigée depuis le récapitulatif
 const RECAP = 4, SIGNATURE = 5;
@@ -2206,6 +2207,90 @@ const photo = (k, label, req, pdf) => {
 };
 const adr = (p, label) => `<h4>${label}</h4>${inp(p + "Adresse", "Adresse", { req: 1 })}${inp(p + "Cp", "Code postal", { req: 1, im: "numeric", half: 1 })}${inp(p + "Ville", "Ville", { req: 1, half: 1 })}`;
 
+/* Horaires d'ouverture et de livraison, en quelques touches. « plages » = groupes de jours aux mêmes horaires :
+   [{ j: ["Lundi", …], h: "7h-13h / 15h-19h" }]. Un jour n'est que dans un groupe ; dans aucun, il est fermé.
+   Le script de suivi reçoit toujours f.horaires, un texte par jour ouvert. */
+const hFmt = m => { const t = m > 1440 ? m - 1440 : m; return Math.floor(t / 60) + "h" + (t % 60 ? String(t % 60).padStart(2, "0") : ""); }; // au-delà de 24 h : le lendemain
+const hTxt = t => t.map(hFmt).reduce((a, x, i) => a + (i ? (i % 2 ? "-" : " / ") : "") + x, "");
+function hParse(s) { // « 7h-13h / 15h30-19h » => minutes, ou null si ce n'est pas une suite d'heures
+  const t = [];
+  for (const p of String(s || "").replace(/\s/g, "").replace(/–/g, "-").split("/")) {
+    const m = /^(\d{1,2})[h:](\d{2})?-(\d{1,2})[h:](\d{2})?$/i.exec(p); if (!m) return null;
+    t.push(m[1] * 60 + +(m[2] || 0), m[3] * 60 + +(m[4] || 0));
+  }
+  if (t.length > 4) return null;
+  for (let i = 1; i < t.length; i++) if (t[i] <= t[i - 1]) t[i] += 1440;
+  return t.every((x, i) => x <= H_MAX && (!i || x > t[i - 1])) ? t : null;
+}
+const H_MAX = 28 * 60; // fermeture à 4 h du matin au plus tard
+function horPlages(f) {
+  if (f.plages) return f.plages;
+  const g = []; // brouillon commencé avec l'ancienne saisie, un texte par jour
+  for (const j of CL.jours) { const h = String((f.horaires || {})[j] || "").trim(); if (!h || /^ferm/i.test(h)) continue; const x = g.find(p => p.h === h); x ? x.j.push(j) : g.push({ j: [j], h }); }
+  if (f._sansLivMain === undefined) f._sansLivMain = !!(f.sansLiv || []).length;
+  return f.plages = g.length ? g : [{ j: CL.jours.slice(0, 6), h: "" }];
+}
+const horManque = f => { const p = horPlages(f).filter(p => p.j.length); return p.some(x => x.h) ? p.filter(x => !x.h).flatMap(x => x.j) : []; }; // jours cochés sans heures
+function horSync(f) {
+  const h = {};
+  for (const j of CL.jours) { const p = horPlages(f).find(p => p.h && p.j.includes(j)); if (p) h[j] = p.h; }
+  f.horaires = h;
+  // Jours sans livraison : les jours de fermeture, tant que le commercial n'y a pas touché
+  if (!f._sansLivMain) f.sansLiv = Object.keys(h).length ? CL.jours.slice(0, 6).filter(j => !h[j] && !horManque(f).includes(j)) : [];
+}
+// « Lundi au samedi : 7h-19h ; Dimanche : fermé »
+function horTexte(f) {
+  const h = f.horaires || {}, g = []; if (!CL.jours.some(j => h[j])) return "";
+  for (const j of CL.jours) { const v = h[j] || "fermé", d = g[g.length - 1]; d && d.v === v ? d.b = j : g.push({ a: j, b: j, v }); }
+  return g.map(x => (x.a === x.b ? x.a : x.a + (CL.jours.indexOf(x.b) - CL.jours.indexOf(x.a) === 1 ? " et " : " au ") + x.b.toLowerCase()) + " : " + x.v).join(" ; ");
+}
+// Réglage fin : − et + d'une demi-heure, ou l'heure elle-même (au quart d'heure)
+function horHeures(k, txt) {
+  const t = hParse(txt); if (!t) return "";
+  const heure = (m, i) => { const nom = (i % 2 ? "Fin" : "Début") + (t.length > 2 ? i < 2 ? " du matin" : " de l'après-midi" : ""), o = []; for (let x = 0; x <= (i ? H_MAX : 1425); x += 15) o.push(x); if (!o.includes(m)) o.push(m);
+    return `<span class="hs"><button type="button" data-hc="m|${k}|${i}|-30" aria-label="${nom} : plus tôt">−</button><select data-hc="s|${k}|${i}" aria-label="${nom}">${o.sort((a, b) => a - b).map(x => `<option value="${x}"${x === m ? " selected" : ""}>${hFmt(x)}</option>`).join("")}</select><button type="button" data-hc="m|${k}|${i}|30" aria-label="${nom} : plus tard">+</button></span>`; };
+  const ligne = i => `<div class="hl"><div><span>de</span>${heure(t[i], i)}</div><div><span>à</span>${heure(t[i + 1], i + 1)}</div></div>`;
+  return ligne(0) + (t.length > 2 ? ligne(2) : "")
+    + (t.length > 2 ? `<button type="button" class="linkbtn" data-hc="c|${k}">Retirer la coupure</button>` : t[0] < 780 && t[1] > 900 ? `<button type="button" class="linkbtn" data-hc="c|${k}">Ajouter une coupure</button>` : "");
+}
+function horHtml() {
+  const f = F(), ps = horPlages(f), bt = (hc, on, txt, lab) => `<button type="button" data-hc="${esc(hc)}" aria-pressed="${on}"${lab ? ` aria-label="${lab}"` : ""}>${esc(txt)}</button>`;
+  const jours = (act, on, l) => `<div class="hj">${l.map(j => bt(act + "|" + j, on(j), j.slice(0, 3), j)).join("")}</div>`;
+  const bloc = (p, i) => { const pre = !p.h || CL.horaires.includes(p.h) || hParse(p.h) ? CL.horaires : [p.h, ...CL.horaires];
+    return `<section class="hb">${i ? `<header><b>Jours différents</b><button type="button" class="linkbtn" data-hc="x|${i}">Retirer</button></header>` : ""}
+    ${jours("j|" + i, j => p.j.includes(j), CL.jours)}
+    <div class="cchips">${pre.map(h => bt("p|" + i + "|" + h, p.h === h, h)).join("")}</div>${horHeures(i, p.h)}</section>`; };
+  const c = f.creneaux || [], precis = c.length === 1 && !!hParse(c[0]), ancien = c.length && !precis && !(c.length === 1 && CL.creneaux.includes(c[0])) ? c.join(", ") : "";
+  const res = horTexte(f);
+  return `<h4>Horaires d'ouverture</h4><p class="hint">Cochez les jours d'ouverture, touchez les horaires les plus proches, puis ajustez si besoin.</p>
+    ${ps.map(bloc).join("")}
+    ${ps.some(p => p.h) ? `<button type="button" class="wide" data-hc="a">+ Certains jours sont différents</button>` : ""}
+    ${res ? `<p class="hres" role="status">${esc(res)}</p>` : ""}
+    <h4>Quand livrer ? *</h4><div class="cchips">${ancien ? bt("l|=", true, ancien) : ""}${CL.creneaux.map(v => bt("l|" + v, c.length === 1 && c[0] === v, v)).join("")}${bt("l|precis", precis, "Heures précises")}</div>${precis ? horHeures("L", c[0]) : ""}
+    <h4>Jours sans livraison possible</h4>${!f._sansLivMain && (f.sansLiv || []).length ? `<p class="hint">Remplis d'après les jours de fermeture.</p>` : ""}${jours("n", j => (f.sansLiv || []).includes(j), CL.jours.slice(0, 6))}`;
+}
+function horAction(hc, val) {
+  const f = F(), ps = horPlages(f), [a, k, x, y] = hc.split("|"), p = ps[k];
+  const lire = () => hParse(k === "L" ? f.creneaux[0] : p.h), ecrire = t => { k === "L" ? f.creneaux = [hTxt(t)] : p.h = hTxt(t); };
+  if (a === "j") { const on = p.j.includes(x); for (const q of ps) q.j = q.j.filter(j => j !== x); if (!on) p.j.push(x); }
+  else if (a === "p") p.h = x;
+  else if (a === "a") ps.push({ j: [], h: "" });
+  else if (a === "x") { ps[0].j.push(...p.j); ps.splice(k, 1); }
+  else if (a === "c") { const t = lire(); ecrire(t.length > 2 ? [t[0], t[3]] : [t[0], 780, 900, t[1]]); }
+  else if (a === "m" || a === "s") {
+    // Les autres heures sont poussées si besoin : l'ordre reste toujours bon
+    const t = lire(), i = +x; t[i] = a === "s" ? +val : t[i] + +y;
+    for (let n = i + 1; n < t.length; n++) if (t[n] <= t[n - 1]) t[n] = t[n - 1] + 30;
+    for (let n = i - 1; n >= 0; n--) if (t[n] >= t[n + 1]) t[n] = t[n + 1] - 30;
+    if (t[0] >= 0 && t[0] < 1440 && t[t.length - 1] <= H_MAX && t[t.length - 1] - t[0] <= 1440) ecrire(t);
+  }
+  else if (a === "l") { if (k === "precis") { if (!hParse((f.creneaux || []).join())) f.creneaux = ["8h-12h"]; } else if (k !== "=") f.creneaux = [k]; }
+  else if (a === "n") { const s = new Set(f.sansLiv || []); s.has(k) ? s.delete(k) : s.add(k); f.sansLiv = CL.jours.filter(j => s.has(j)); f._sansLivMain = true; }
+  horSync(f); dSave();
+  $("cHor").innerHTML = horHtml();
+  const el = [...$("cHor").querySelectorAll("[data-hc]")].find(b => b.dataset.hc === hc); if (el) el.focus({ preventScroll: true });
+}
+
 function stepHtml(n) {
   const f = F();
   if (n === 0) return `<h3>Le client</h3>
@@ -2222,16 +2307,13 @@ function stepHtml(n) {
   if (n === 1) return `<h3>Adresses et règlement</h3>
     ${tog("livIdem", "Livraison à l'adresse du magasin")}${f.livIdem ? "" : adr("liv", "Adresse de livraison")}
     ${tog("facIdem", "Facturation à l'adresse du magasin")}${f.facIdem ? "" : `<h4>Facturation</h4>${inp("facSociete", "Nom de société (pour la facture)", { req: 1, ph: "S'il diffère du magasin ou de l'enseigne" })}` + adr("fac", "Adresse de facturation")}
-    <h4>Horaires d'ouverture</h4><p class="hint">Par exemple « 7h-13h / 15h-19h ». Laissez vide si fermé.</p>
-    <div class="hgrid">${CL.jours.map(j => `<label class="fl"><span>${j}</span><input data-h="${j}" value="${esc((f.horaires || {})[j] || "")}" placeholder="Fermé"></label>`).join("")}</div>
     <h4>Conditions de règlement</h4><ul class="rules">${CL.reglement.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
     ${tog("reglOk", "Le client a pris connaissance de ces conditions *")}
     <h4>Mode de règlement *</h4>${chips("mode", ["Virement", "Prélèvement"])}
     <h4>RIB *</h4>${inp("titulaire", "Titulaire du compte", { req: 1 })}${inp("iban", "IBAN", { req: 1, ph: "FR76 …" })}<p class="hint" id="cIbanMsg">${f.iban ? (ibanOk(f.iban) ? "✓ IBAN valide" : "IBAN incorrect : vérifiez la saisie.") : ""}</p>${inp("bic", "BIC", { half: 1 })}
     ${photo("rib", "Photo du RIB", true)}`;
-  if (n === 2) return `<h3>Livraison (pour le chauffeur)</h3>
-    <h4>Créneaux de livraison</h4>${chips("creneaux", CL.creneaux, true)}
-    <h4>Jours sans livraison possible</h4>${chips("sansLiv", CL.jours.slice(0, 6), true)}
+  if (n === 2) return `<h3>Horaires et livraison</h3>
+    <div id="cHor">${horHtml()}</div>
     ${photo("devanture", "Photo de la devanture", true)}${photo("porte", "Photo de la porte de livraison (si différente)")}
     <h4>Position de l'entrée de livraison</h4>
     <button type="button" id="cGps" class="wide">📍 Je suis à l'entrée de livraison</button><p class="hint" id="cGpsMsg">${dCur.gps ? `✓ Position enregistrée (précision ${Math.round(dCur.gps.acc)} m)` : "Touchez le bouton une fois devant la porte : le chauffeur aura l'itinéraire jusqu'à elle."}</p>
@@ -2279,7 +2361,8 @@ function missing(n) {
     need(f.reglOk, "conditions de règlement acceptées"); need(f.mode, "mode de règlement"); need(f.titulaire, "titulaire du compte");
     need(ibanOk(f.iban), "IBAN valide"); need(dCur.ph.rib, "photo du RIB");
   } else if (n === 2) {
-    need((f.creneaux || []).length, "créneau de livraison"); need(dCur.ph.devanture, "photo de la devanture");
+    if (horManque(f).length) m.push("horaires d'ouverture (" + horManque(f).join(", ").toLowerCase() + ")");
+    need((f.creneaux || []).length, "moment de livraison"); need(dCur.ph.devanture, "photo de la devanture");
   } else if (n === 3) {
     need(mailOk(f.mailQualite), "e-mail qualité"); need(telOk(f.smsCrise), "portable SMS de crise"); need(f.nomCrise, "nom du responsable crise");
     need(mailOk(f.mailExploit), "e-mail d'exploitation");
@@ -2296,14 +2379,13 @@ function recapHtml() {
   const f = F(), adresse = (a, c, v) => [a, [c, v].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   const bloc = (n, titre, lignes) => `<section class="recap"><header><b>${titre}</b><button type="button" class="linkbtn" data-goto="${n}" aria-label="Modifier : ${titre}">Modifier</button></header>
     <dl>${lignes.filter(l => l[1]).map(l => `<dt>${l[0]}</dt><dd>${esc(l[1])}</dd>`).join("")}</dl></section>`;
-  const horaires = CL.jours.filter(j => (f.horaires || {})[j]).map(j => j + " " + f.horaires[j]).join(", ");
   return `<h3>Récapitulatif</h3><p class="hint">À relire avec le client avant sa signature.</p>
     ${bloc(0, "Client", [["Site LIDIS", f.site], ["Société", f.raison], ["Enseigne", f.enseigne], ["SIRET", f.siret], ["N° TVA", f.tva], ["Activité", f.activite], ["Adresse", adresse(f.adresse, f.cp, f.ville)],
       ["Responsable", f.responsable], ["Téléphone", [f.telFixe, f.telPort].filter(Boolean).join(", ")], ["E-mail", f.email]])}
     ${bloc(1, "Adresses et règlement", [["Livraison", f.livIdem ? "Adresse du magasin" : adresse(f.livAdresse, f.livCp, f.livVille)],
-      ["Facturation", f.facIdem ? "Adresse du magasin" : f.facSociete + ", " + adresse(f.facAdresse, f.facCp, f.facVille)], ["Horaires", horaires || "Non renseignés"],
+      ["Facturation", f.facIdem ? "Adresse du magasin" : f.facSociete + ", " + adresse(f.facAdresse, f.facCp, f.facVille)],
       ["Règlement", f.mode], ["Conditions", CL.reglement.join(" ; ")], ["Titulaire", f.titulaire], ["IBAN", fmtIban(f.iban)], ["BIC", f.bic]])}
-    ${bloc(2, "Livraison", [["Créneaux", (f.creneaux || []).join(", ")], ["Pas de livraison", (f.sansLiv || []).join(", ")], ["Consignes", (f.consignes || []).join(", ")],
+    ${bloc(2, "Horaires et livraison", [["Ouverture", horTexte(f) || "Non renseignée"], ["Moment de livraison", (f.creneaux || []).join(", ")], ["Pas de livraison", (f.sansLiv || []).join(", ")], ["Consignes", (f.consignes || []).join(", ")],
       ["Commentaire", f.commentaire], ["Réception", [f.recepNom, f.recepTel].filter(Boolean).join(", ")], ["Position", dCur.gps ? "Enregistrée" : ""]])}
     ${bloc(3, "E-mails et site", [["Alertes produits", f.mailQualite], ["SMS de crise", [f.nomCrise, f.smsCrise].filter(Boolean).join(", ")], ["Factures", [f.mailExploit, f.mailCompta].filter(Boolean).join(", ")], ["Facturation électronique", f.idFacture],
       ["Catalogues", f.mailCata], ["Accès au e-commerce", f.ecommerce]])}`;
@@ -2339,11 +2421,12 @@ $("cBody").addEventListener("input", e => {
     if (t.type === "checkbox") return;
     f[t.dataset.k] = t.value;
     if (t.dataset.k === "iban") $("cIbanMsg").textContent = t.value ? (ibanOk(t.value) ? "✓ IBAN valide" : "IBAN incomplet ou incorrect") : "";
-  } else if (t.dataset.h) { f.horaires = f.horaires || {}; f.horaires[t.dataset.h] = t.value; }
+  }
   clearTimeout(dCur._t); dCur._t = setTimeout(dSave, 400);
 });
 $("cBody").addEventListener("change", async e => {
   const t = e.target, f = F();
+  if (t.tagName === "SELECT" && t.dataset.hc) return horAction(t.dataset.hc, t.value);
   if (t.type === "checkbox" && t.dataset.k) { f[t.dataset.k] = t.checked;
     if (t.dataset.k === "cgvOk") dCur.cgv = t.checked ? cgvVues : null; // la version exacte que le client a eue sous les yeux
     await dSave(); if (t.dataset.k === "livIdem" || t.dataset.k === "facIdem") drawStep(); return; }
@@ -2357,6 +2440,7 @@ $("cBody").addEventListener("change", async e => {
 });
 $("cBody").addEventListener("click", async e => {
   const f = F(), c = e.target.closest("[data-v]"), g = e.target.closest("[data-goto]");
+  const hc = e.target.closest("button[data-hc]"); if (hc) { ficheModifiee(); horAction(hc.dataset.hc); return; }
   if (g) { dRetour = true; dStep = dCur.step = +g.dataset.goto; dSave(); drawStep(); return; }
   if (e.target.closest("[data-v],[data-phx],[data-same]")) ficheModifiee();
   if (c) {
