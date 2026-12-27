@@ -1579,13 +1579,14 @@ let sT; $("sq").oninput = () => { clearTimeout(sT); sT = setTimeout(renderStock,
 addEventListener("popstate", () => { if (!$("stockv").classList.contains("hidden")) closeStock(); });
 const showStockBtn = () => { $("stockBtn").classList.toggle("hidden", !stock); if (typeof showVStock === "function") showVStock(); renderHome(); };
 
-/* ---------- encours clients : MAQUETTE (version de test seulement) ----------
+/* ---------- encours clients (version de test seulement) ----------
    Clients, montants, téléphones et e-mails sont inventés. Ne JAMAIS mettre de données réelles ici : ce dépôt est public.
-   Rien n'est envoyé ni enregistré : les essais s'effacent quand l'app se ferme.
-   Vraie version : le tri par commercial doit se faire dans le script Google, jamais dans la tablette. */
-const ENC_COM = { A: "Commercial A", B: "Commercial B", C: "Commercial C" }, ENC_MOI = "A";
+   Deux sources : l'exemple ci-dessous, ou le fichier d'essai lu par le script Google. Le tri par commercial est fait par
+   le script, jamais ici : la tablette ne reçoit que les clients du compte connecté (encSrv = sa réponse).
+   Rien n'est gardé dans la tablette : ces données restent en mémoire et s'effacent quand on quitte l'écran. */
+let ENC_COM = { A: "Commercial A", B: "Commercial B", C: "Commercial C" }, ENC_MOI = "A";
 // Factures : [numéro, jours depuis l'échéance (négatif = à échoir), reste dû, en litige]
-const encClients = [
+const ENC_EXEMPLE = [
   { id: "T001", com: "A", nom: "Épicerie Exemple", ville: "Ville-Test", plafond: 8000, tel: "01 99 00 00 01", f: [["TEST-101", 34, 1850], ["TEST-118", 12, 1050], ["TEST-140", -9, 1400]] },
   { id: "T002", com: "A", nom: "Bar Fictif", ville: "Bourg-Modèle", plafond: 5000, tel: "01 99 00 00 02", f: [["TEST-109", 18, 2150], ["TEST-143", -12, 900]], n: [{ t: "promesse", j: -3, txt: "Virement annoncé par le gérant", le: -8 }] },
   { id: "T003", com: "A", nom: "Camping Modèle", ville: "Plage-Démo", plafond: 12000, tel: "01 99 00 00 03", f: [["TEST-126", 6, 1300], ["TEST-151", -4, 3200]] },
@@ -1598,15 +1599,17 @@ const encClients = [
   { id: "T010", com: "C", nom: "Cave Témoin", ville: "Mont-Essai", plafond: 15000, tel: "01 99 00 00 10", f: [["TEST-133", -1, 5200], ["TEST-148", -14, 3400]] },
   { id: "T011", com: "C", nom: "Crêperie Virtuelle", ville: "Port-Essai", plafond: 5000, tel: "01 99 00 00 11", f: [["TEST-115", 22, 1250], ["TEST-146", -10, 950]] }
 ].map(c => ({ ...c, mail: "compta@exemple.invalid", n: c.n || [] }));
+const ENC_NOMS = ENC_COM;
+let encClients = ENC_EXEMPLE, encSrv = null, encEtape = "", encErr = "";
 let encDir = false, encTous = false, encCom = null, encId = null, encForm = null, encMail = false, encOk = "";
-const eur = v => v.toLocaleString("fr-FR") + " €";
+const eur = v => v.toLocaleString("fr-FR", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }) + " €";
 const encJour = n => { const d = new Date(); d.setDate(d.getDate() + n); return d; };
 const encDate = d => d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
-const encSum = (l, k) => l.reduce((s, x) => s + k(x), 0);
+const encSum = (l, k) => Math.round(l.reduce((s, x) => s + k(x), 0) * 100) / 100;
 // Situation d'un client. Une facture en litige reste due mais ne compte pas dans le retard à relancer.
 function encEtat(c) {
-  const due = encSum(c.f, x => x[2]), lateF = c.f.filter(x => x[1] > 0 && !x[3]), late = encSum(lateF, x => x[2]), j = Math.max(0, ...lateF.map(x => x[1]));
-  const p = c.n.find(x => x.t === "promesse"), rompue = !!p && p.j < 0 && late > 0, use = due / c.plafond, litige = encSum(c.f.filter(x => x[3]), x => x[2]);
+  const due = encSum(c.f, x => x[2]), lateF = c.f.filter(x => x[1] > 0 && !x[3]), late = Math.max(0, encSum(lateF, x => x[2])), j = late ? Math.max(0, ...lateF.filter(x => x[2] > 0).map(x => x[1])) : 0; // un avoir se déduit du retard
+  const p = c.n.find(x => x.t === "promesse"), rompue = !!p && p.j < 0 && late > 0, use = c.plafond ? due / c.plafond : 0, litige = encSum(c.f.filter(x => x[3]), x => x[2]);
   const why = [];
   if (j) why.push("retard " + j + " j");
   if (rompue) why.push("promesse non tenue"); else if (p && late) why.push("promesse pour le " + encDate(encJour(p.j)));
@@ -1619,20 +1622,24 @@ const ENC_NIV = [["ok", "À jour"], ["mid", "À surveiller"], ["bad", "Urgent"]]
 const encDot = n => `<i class="edot ${ENC_NIV[n][0]}"></i><span class="vh">${ENC_NIV[n][1]}, </span>`;
 const ENC_TR = [["À échoir", x => x[1] <= 0], ["1 à 15 j", x => x[1] > 0 && x[1] <= 15], ["16 à 30 j", x => x[1] > 15 && x[1] <= 30], ["> 30 j", x => x[1] > 30]];
 
-const encVus = () => encClients.filter(c => encDir ? !encCom || c.com === encCom : c.com === ENC_MOI);
+const encNom = k => ENC_COM[k] || (k ? "Code " + k : "Sans commercial");
+const encCodes = () => [...new Set([...Object.keys(ENC_COM), ...encClients.map(c => c.com)])];
+const encVus = () => encClients.filter(c => encDir ? encCom === null || c.com === encCom : !encSrv || encSrv.role === "direction" ? (encSrv ? encSrv.codes : [ENC_MOI]).includes(c.com) : true);
+// Le choix de la vue n'a de sens que pour l'exemple, ou pour une personne de la direction qui a aussi ses propres clients
+const encChoix = () => !encSrv || (encSrv.role === "direction" && encSrv.codes.length > 0);
 function encListe() {
   const q = nrm($("eq").value.trim()), l = encVus().map(c => [c, encEtat(c)])
     .filter(([c, e]) => (encTous || q || e.niv) && (!q || nrm(c.nom + " " + c.id + " " + c.ville).includes(q))).sort((a, b) => b[1].score - a[1].score || b[1].due - a[1].due);
-  $("eList").innerHTML = l.map(([c, e]) => `<button type="button" class="ecl" data-ec="${c.id}">${encDot(e.niv)}<span class="et"><b>${esc(c.nom)}</b><small>${esc(e.why)}${encDir && !encCom ? " · " + ENC_COM[c.com] : ""}</small></span>
-    <span class="em"><b>${eur(e.late || e.due)}</b><small>${e.late ? "en retard" : "d'encours"}</small></span></button>`).join("") || `<p class="empty">Aucun client trouvé.</p>`;
+  $("eList").innerHTML = l.map(([c, e]) => `<button type="button" class="ecl" data-ec="${encClients.indexOf(c)}">${encDot(e.niv)}<span class="et"><b>${esc(c.nom)}</b><small>${esc(e.why)}${encDir && encCom === null ? " · " + esc(encNom(c.com)) : ""}</small></span>
+    <span class="em"><b>${eur(e.late || e.due)}</b><small>${e.late ? "en retard" : "d'encours"}</small></span></button>`).join("") || `<p class="empty">${q ? "Aucun client trouvé." : encVus().length ? "Aucun client à traiter." : "Aucun client avec un encours."}</p>`;
 }
 function encHome() {
-  const l = encVus(), es = l.map(encEtat), fs = l.flatMap(c => c.f), tuile = (n, v, c) => `<div class="ek ${c || ""}"><small>${n}</small><b>${eur(v)}</b></div>`;
+  const l = encVus(), es = l.map(encEtat), fs = l.flatMap(c => c.f), tuile = (n, v, c) => `<div class="ek ${c || ""}"><small>${n}</small><b>${eur(Math.round(v))}</b></div>`;
   const n = es.filter(e => e.niv).length;
-  $("eBody").innerHTML = `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">Vue commercial</button><button type="button" data-ev="1" aria-pressed="${encDir}">Vue direction</button></div>
+  $("eBody").innerHTML = `${encSource()}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">Vue commercial</button><button type="button" data-ev="1" aria-pressed="${encDir}">Vue direction</button></div>` : ""}
     <div class="eks">${tuile("Encours total", encSum(es, e => e.due))}${tuile("En retard", encSum(es, e => e.late), "bad")}${tuile("À échoir sous 7 jours", encSum(es, e => e.soon))}</div>
-    ${encDir ? `<div class="etw"><table class="etab"><thead><tr><th scope="col">Commercial</th>${ENC_TR.map(t => `<th scope="col">${esc(t[0])}</th>`).join("")}</tr></thead><tbody>${Object.keys(ENC_COM).map(k => {
-      const f = encClients.filter(c => c.com === k).flatMap(c => c.f); return `<tr class="${encCom === k ? "on" : ""}"><th scope="row"><button type="button" data-ek="${k}" aria-pressed="${encCom === k}">${ENC_COM[k]}</button></th>${ENC_TR.map(t => `<td>${eur(encSum(f.filter(t[1]), x => x[2]))}</td>`).join("")}</tr>`; }).join("")}</tbody></table></div>
+    ${encDir ? `<div class="etw"><table class="etab"><thead><tr><th scope="col">Commercial</th>${ENC_TR.map(t => `<th scope="col">${esc(t[0])}</th>`).join("")}</tr></thead><tbody>${encCodes().map(k => {
+      const f = encClients.filter(c => c.com === k).flatMap(c => c.f); return `<tr class="${encCom === k ? "on" : ""}"><th scope="row"><button type="button" data-ek="${esc(k)}" aria-pressed="${encCom === k}">${esc(encNom(k))}</button></th>${ENC_TR.map(t => `<td>${eur(encSum(f.filter(t[1]), x => x[2]))}</td>`).join("")}</tr>`; }).join("")}</tbody></table></div>
       <p class="hint ehint">Touchez un commercial pour ne voir que ses clients. Les factures en litige sont comprises dans ce tableau.</p>`
     : `<button type="button" class="linkbtn" id="eMailB" aria-expanded="${encMail}">${encMail ? "Masquer" : "Voir"} un exemple d'e-mail du matin</button>
       ${encMail ? `<div class="quote"><b>Encours clients : ${plur(n, "client", "clients")} à traiter</b>${plur(es.filter(e => e.late).length, "client a", "clients ont")} des factures en retard.
@@ -1655,49 +1662,86 @@ function encTexte(c, k) {
   return ENC_MSG[k][1](c, l.map(x => `- facture ${x[0]}, échéance du ${encDate(encJour(-x[1]))} : ${eur(x[2])}${x[3] ? " (litige en cours)" : ""}`).join("\n"));
 }
 function encFiche() {
-  const c = encClients.find(x => x.id === encId), e = encEtat(c), pc = Math.round(e.use * 100), T = { promesse: "Promesse de règlement", litige: "Litige", contact: "Client contacté" };
+  const c = encClients[encId], e = encEtat(c), pc = Math.round(e.use * 100), T = { promesse: "Promesse de règlement", litige: "Litige", contact: "Client contacté" };
   const kinds = Object.keys(ENC_MSG).filter(k => k === "releve" || e.late), form = encForm && encForm.t;
   if (form === "msg" && !kinds.includes(encForm.k)) encForm.k = kinds[0];
-  $("eBody").innerHTML = `<div class="efh">${encDot(e.niv)}<div><h3>${esc(c.nom)}</h3><small>${c.id} · ${esc(c.ville)} · ${ENC_COM[c.com]}</small></div></div>
+  $("eBody").innerHTML = `<div class="efh">${encDot(e.niv)}<div><h3>${esc(c.nom)}</h3><small>${[c.id, c.ville, encNom(c.com)].filter(Boolean).map(esc).join(" · ")}</small></div></div>
     <p class="ewhy ${ENC_NIV[e.niv][0]}">${ENC_NIV[e.niv][1]}${e.niv || e.litige ? " : " + esc(e.why) : ""}</p>
     <div class="eks two"><div class="ek"><small>Encours</small><b>${eur(e.due)}</b></div><div class="ek bad"><small>En retard</small><b>${eur(e.late)}</b></div></div>
-    <div class="epl"><div><span>Plafond ${eur(c.plafond)}</span><b>${pc} % utilisé</b></div><p><i class="${pc > 100 ? "bad" : pc >= 80 ? "mid" : ""}" style="width:${Math.min(100, pc)}%"></i></p></div>
+    ${c.plafond ? `<div class="epl"><div><span>Plafond ${eur(c.plafond)}</span><b>${pc} % utilisé</b></div><p><i class="${pc > 100 ? "bad" : pc >= 80 ? "mid" : ""}" style="width:${Math.max(0, Math.min(100, pc))}%"></i></p></div>` : ""}
     <div class="eact"><button type="button" class="primary" data-ea="appel">Appeler</button><button type="button" data-ea="msg" aria-pressed="${form === "msg"}">Préparer un message</button><button type="button" data-ea="note" aria-pressed="${form === "note"}">Noter une réponse</button></div>
     ${encOk ? `<p class="pnone" role="status">${esc(encOk)}</p>` : ""}
     ${form === "msg" ? `<div class="efm"><div class="cchips">${kinds.map(k => `<button type="button" data-em="${k}" aria-pressed="${encForm.k === k}">${ENC_MSG[k][0]}</button>`).join("")}</div>
       <textarea class="lkta" id="eTxt" rows="13" aria-label="Message au client">${esc(encTexte(c, encForm.k))}</textarea><button type="button" class="primary wide" data-ea="envoi">Envoyer par e-mail</button></div>` : ""}
     ${form === "note" ? `<div class="efm"><div class="cchips">${Object.keys(T).map(k => `<button type="button" data-en="${k}" aria-pressed="${encForm.k === k}">${T[k]}</button>`).join("")}</div>
       ${encForm.k === "promesse" ? `<label class="fl"><span>Date de règlement promise</span><input type="date" id="eDt" value="${isoJour(encJour(7))}" min="${isoJour(new Date())}"></label>` : ""}
-      ${encForm.k === "litige" ? `<label class="fl"><span>Facture concernée</span><select id="eFa">${c.f.map(x => `<option>${x[0]}</option>`).join("")}</select></label>` : ""}
+      ${encForm.k === "litige" ? `<label class="fl"><span>Facture concernée</span><select id="eFa">${c.f.map(x => `<option>${esc(x[0])}</option>`).join("")}</select></label>` : ""}
       <label class="fl"><span>${encForm.k === "litige" ? "Motif" : "Commentaire"}</span><input id="eCm" autocomplete="off" maxlength="200"></label><button type="button" class="primary wide" data-ea="ok">Enregistrer et prévenir la comptabilité</button></div>` : ""}
     <h4>Factures non réglées</h4><div class="etw"><table class="etab"><thead><tr><th scope="col">Facture</th><th scope="col">Échéance</th><th scope="col">Situation</th><th scope="col">Reste dû</th></tr></thead><tbody>
-    ${[...c.f].sort((a, b) => b[1] - a[1]).map(x => `<tr><th scope="row">${x[0]}</th><td>${encDate(encJour(-x[1]))}</td><td class="${x[3] ? "" : x[1] > 30 ? "bad" : x[1] > 0 ? "mid" : ""}">${x[3] ? "litige" : x[1] > 0 ? "retard " + x[1] + " j" : "dans " + -x[1] + " j"}</td><td>${eur(x[2])}</td></tr>`).join("")}</tbody></table></div>
+    ${[...c.f].sort((a, b) => b[1] - a[1]).map(x => `<tr><th scope="row">${esc(x[0])}</th><td>${encDate(encJour(-x[1]))}</td><td class="${x[3] ? "" : x[1] > 30 ? "bad" : x[1] > 0 ? "mid" : ""}">${x[3] ? "litige" : x[1] > 0 ? "retard " + x[1] + " j" : "dans " + -x[1] + " j"}</td><td>${eur(x[2])}</td></tr>`).join("")}</tbody></table></div>
     <h4>Historique</h4>${c.n.length ? `<ul class="nl">${c.n.map(x => `<li class="ehi"><b>${T[x.t]}${x.t === "promesse" ? " pour le " + encDate(encJour(x.j)) : ""}</b><small>${encDate(encJour(x.le))}${x.txt ? " · " + esc(x.txt) : ""}</small></li>`).join("")}</ul>` : `<p class="hint ehint">Aucune note pour ce client.</p>`}`;
 }
 const isoJour = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-const encDraw = () => encId ? encFiche() : encHome();
+const encDraw = () => encId !== null ? encFiche() : encHome();
+const ENC_ERR = {
+  "encours-prepare": "Le dossier privé des encours n'est pas encore créé : lancez « preparerEncours » dans le script de suivi.",
+  "encours-acces": "Votre compte n'a pas accès aux encours. La direction peut l'ajouter dans le Sheet « Encours – accès ».",
+  "encours-partage": "Le dossier des encours est partagé avec une personne qui ne devrait pas y avoir accès. Rien n'est affiché tant que ce n'est pas corrigé.",
+  "encours-fichier": "Aucun fichier d'encours dans le dossier privé.",
+  "encours-colonnes": "Le fichier des encours n'a pas les colonnes attendues.",
+  "encours-ferme": "Les encours ne sont pas encore ouverts."
+};
+// D'où viennent les chiffres affichés, et le bouton pour lire le fichier d'essai trié par le script
+function encSource() {
+  if (encSrv) { const vieux = Math.floor((Date.now() - Date.parse(encSrv.date)) / DAY);
+    return `<p class="hint ehint">Fichier d'essai trié par Google pour <b>${esc(encSrv.compte)}</b> : ${plur(encClients.length, "client reçu", "clients reçus")}, ${encSrv.role === "direction" ? "accès direction" : "vos clients seulement"}.</p>
+    ${encSrv.incomplet ? `<p class="shwarn">Fichier incomplet : ${encSrv.rejets ? plur(encSrv.rejets, "ligne illisible", "lignes illisibles") : "des lignes n'ont pas pu être lues"}. Les totaux peuvent être faux.</p>` : ""}${vieux >= 3 ? `<p class="shwarn">Ces chiffres datent de ${vieux} jours.</p>` : ""}`; }
+  return `<div class="esrc"><button type="button" id="eLire" ${encEtape ? "disabled" : ""}>${encEtape || "Lire mes clients d'essai"}</button><small>Vérifie le tri par commercial avec votre compte Google.</small></div>${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}`;
+}
+// Appelée directement par le toucher : rien avant getToken, sinon l'iPhone bloque la fenêtre de connexion (voir prepareJeton)
+async function encLire() {
+  const jeton = getToken(), tour = encTour; encErr = ""; encEtape = "Lecture en cours…"; encDraw();
+  try {
+    await jeton; const r = (await viaScript("encours", { test: TEST })).encours;
+    if (!r || !Array.isArray(r.clients)) throw new Error("script de suivi à mettre à jour");
+    if (tour !== encTour) return; // écran quitté entre-temps : on n'affiche ni ne garde rien
+    encSrv = r; ENC_COM = r.noms || {}; encClients = r.clients.map(c => ({ ...c, n: [] })); encDir = r.role === "direction"; encCom = null; encMail = false;
+    if (encId !== null) { encId = null; encForm = null; encOk = ""; history.back(); } // une fiche de l'exemple était ouverte
+    encInfo(Date.parse(r.date));
+  } catch (e) {
+    if (tour !== encTour) return;
+    const m = String(e.message || "erreur").replace(/^script : /, "");
+    if (m === "auth") { token = null; tokenExp = 0; SS.del("tok"); prepareJeton(); } // le prochain essai redemande la connexion
+    encErr = ENC_ERR[m] || (/auth$/.test(m) ? "Connexion Google refusée. Réessayez avec votre compte @" + C.domain + "." : /mettre à jour/.test(m) ? "Le script de suivi n'a pas encore la partie « encours » : il faut coller la nouvelle version." : !navigator.onLine ? "Pas de réseau." : "Lecture impossible (" + m + ").");
+  }
+  encEtape = ""; encDraw();
+}
+let encTour = 0;
+const encInfo = t => { $("eInfo").textContent = "Situation au " + encDate(new Date(t)); };
+function encOubli() { encTour++; encSrv = null; encClients = ENC_EXEMPLE; ENC_COM = ENC_NOMS; encEtape = encErr = ""; $("eBody").innerHTML = ""; }
 function openEnc() {
   if (!TEST) return;
-  encId = null; encForm = null; encOk = ""; encDir = false; encCom = null; encTous = false; encMail = false;
+  encOubli(); encId = null; encForm = null; encOk = ""; encDir = false; encCom = null; encTous = false; encMail = false; prepareJeton();
   $("encv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ e: 1 }, "");
-  $("eInfo").textContent = "Situation au " + encDate(encJour(-1)) + " au soir"; encDraw(); $("encv").querySelector(".sbody").scrollTop = 0;
+  encInfo(encJour(-1)); encDraw(); $("encv").querySelector(".sbody").scrollTop = 0;
 }
 $("eClose").onclick = () => history.back();
 let encTop = 0;
 addEventListener("popstate", e => {
   if ($("encv").classList.contains("hidden")) return;
   if (e.state && e.state.e === 1) { encId = null; encForm = null; encOk = ""; encDraw(); $("encv").querySelector(".sbody").scrollTop = encTop; }
-  else { $("encv").classList.add("hidden"); document.body.style.overflow = ""; renderHome(); }
+  else { $("encv").classList.add("hidden"); document.body.style.overflow = ""; encOubli(); renderHome(); }
 });
 $("eBody").onclick = ev => {
-  const b = ev.target.closest("button"); if (!b) return; const d = b.dataset, box = $("encv").querySelector(".sbody"), c = encClients.find(x => x.id === encId);
+  const b = ev.target.closest("button"); if (!b) return; const d = b.dataset, box = $("encv").querySelector(".sbody"), c = encClients[encId];
+  if (b.id === "eLire") { encLire(); return; }
   if (d.ev) { encDir = d.ev === "1"; encCom = null; }
-  else if (d.ek) encCom = encCom === d.ek ? null : d.ek;
+  else if (d.ek !== undefined) encCom = encCom === d.ek ? null : d.ek;
   else if (d.ef) encTous = d.ef === "1";
   else if (b.id === "eMailB") encMail = !encMail;
-  else if (d.ec) { encTop = box.scrollTop; encId = d.ec; encForm = null; encOk = ""; history.pushState({ e: 2 }, ""); encDraw(); box.scrollTop = 0; return; }
+  else if (d.ec) { encTop = box.scrollTop; encId = +d.ec; encForm = null; encOk = ""; history.pushState({ e: 2 }, ""); encDraw(); box.scrollTop = 0; return; }
   else if (d.em || d.en) { encForm.k = d.em || d.en; }
-  else if (d.ea === "appel") { encForm = null; encOk = `Maquette : la tablette appellerait le ${c.tel} (numéro fictif).`; }
+  else if (d.ea === "appel") { encForm = null; encOk = c.tel ? `Maquette : la tablette appellerait le ${c.tel} (numéro fictif).` : "Aucun téléphone dans le fichier pour ce client."; }
   else if (d.ea === "msg") { encOk = ""; encForm = encForm && encForm.t === "msg" ? null : { t: "msg", k: encEtat(c).j > 15 ? "relance" : "rappel" }; }
   else if (d.ea === "note") { encOk = ""; encForm = encForm && encForm.t === "note" ? null : { t: "note", k: "promesse" }; }
   else if (d.ea === "envoi") { encForm = null; encOk = "Maquette : aucun message n'est parti. Dans la vraie version, votre messagerie s'ouvrirait avec ce texte, et vous l'enverriez vous-même."; }
@@ -1752,7 +1796,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.40";
+const APPV = "v2.41";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
