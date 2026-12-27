@@ -549,14 +549,14 @@ const MENUS = [
     sous: () => { const n = newsDocs().length, r = retoursFor(false).length; return [n ? plur(n, "document", "documents") : "", r ? plur(r, "retour en stock", "retours en stock") : ""].filter(Boolean).join(", ") || "Rien de nouveau cette semaine"; }, ouvre: () => showNews() },
   { id: "stock", titre: "Stock & DDM", icone: trait('<path d="M6 15 24 6l18 9v19l-18 9-18-9zM6 15l18 9 18-9M24 24v19"/>'),
     sous: () => "Stock du " + new Date(stock.at).toLocaleDateString("fr-FR"), ouvre: () => openStock(), voir: () => !!stock },
-  { id: "encours", titre: "Encours clients", icone: trait('<path d="M10 5h20l8 8v30H10zM30 5v8h8M31 22a8 8 0 1 0 0 11M15 26h11M15 30h11"/>'),
-    pastille: () => encReste(), pasLib: ["client à voir", "clients à voir"],
-    sous: () => encSous(), ouvre: () => openEnc(), voir: () => TEST },
   { id: "liens", titre: "Envoyer des liens", icone: trait('<path d="M43 5 21 27M43 5 29 43l-8-16-16-8z"/>'),
     sous: () => "Catalogues en ligne pour un client", ouvre: () => linksMenu(), voir: () => linkDocs().length > 0 },
   { id: "client", titre: "Création client (bêta)", icone: trait('<circle cx="19" cy="15" r="8"/><path d="M5 41c0-8 6-13 14-13 4 0 7 1 9 3M37 27v14M30 34h14"/>'),
     pastille: () => kbisDus().length, pasLib: ["Kbis à ajouter", "Kbis à ajouter"],
-    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length, k = kbisDus().length; return [n ? plur(n, "dossier en cours", "dossiers en cours") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean).join(", ") || (dossiers.some(d => d.status === "envoye") ? "Nouveau dossier et dossiers envoyés" : "Remplir un dossier chez le client"); }, ouvre: () => startClient() }
+    sous: () => { const n = dossiers.filter(d => d !== dCur && d.status !== "envoye").length, k = kbisDus().length; return [n ? plur(n, "dossier en cours", "dossiers en cours") : "", k ? k + " Kbis à ajouter" : ""].filter(Boolean).join(", ") || (dossiers.some(d => d.status === "envoye") ? "Nouveau dossier et dossiers envoyés" : "Remplir un dossier chez le client"); }, ouvre: () => startClient() },
+  { id: "encours", titre: "Encours clients", icone: trait('<path d="M10 5h20l8 8v30H10zM30 5v8h8M31 22a8 8 0 1 0 0 11M15 26h11M15 30h11"/>'),
+    pastille: () => encReste(), pasLib: ["client à voir", "clients à voir"],
+    sous: () => encSous(), ouvre: () => openEnc(), voir: () => TEST }
 ];
 // Les couvertures du moment sur le menu Catalogues : la mise en avant, les catalogues, puis les books et les offres
 function etalHtml() {
@@ -1584,7 +1584,7 @@ const showStockBtn = () => { $("stockBtn").classList.toggle("hidden", !stock); i
    Les clients et montants ci-dessous sont inventés. Ne JAMAIS mettre de données réelles ici : ce dépôt est public.
    Deux sources : l'exemple, ou la balance âgée lue par le script Google. Le tri par commercial est fait par le script,
    jamais ici : la tablette ne reçoit que les clients du compte connecté (encSrv = sa réponse).
-   Rien n'est gardé dans la tablette, sauf le nombre de clients à voir aujourd'hui (pastille de l'accueil). */
+   La tablette ne garde que le nombre de clients à voir aujourd'hui (pastille de l'accueil) et les réponses pas encore enregistrées. */
 // --- Règles des tâches du jour : MÊME TEXTE dans le script Google et dans l'app (test/app.js). Changer les deux ensemble. ---
 const ENC_MINI = 10, ENC_PAR_JOUR = 10, ENC_NOUVEAUX = 3; // retard ignoré sous 10 € ; environ 10 clients par jour, dont au moins 3 nouveaux
 const ENC_SUITE = { contact: 3, litige: 7, promesse: 30 }; // jours au plus avant la suite notée par le commercial
@@ -1657,6 +1657,7 @@ function encReste() {
   return ls.get("encRole") === "direction" ? 0 : "!";
 }
 function encSous() {
+  const att = encEnvoi ? 0 : encAttente().length; if (att) return plur(att, "réponse", "réponses") + " à enregistrer";
   const n = encReste(), reste = plur(n, "client", "clients") + " à voir aujourd'hui";
   if (!encRelie()) return "Exemple : " + (n ? reste : "tout est fait pour aujourd'hui");
   if (n === "!") return "Votre liste du jour est à ouvrir";
@@ -1715,7 +1716,7 @@ function encHome() {
   if (!encSrv && encRelie()) { // la vraie source est en cours de lecture : ne pas montrer l'exemple à la place
     $("eBody").innerHTML = encEtape ? `<p class="empty" role="status">${encEtape}</p>` : `${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}<div class="eact"><button type="button" class="primary" id="eLire">Réessayer</button><button type="button" id="eEx">Revenir à l'exemple</button></div>`; return; }
   const cherche = $("eq") ? $("eq").value : "", l = encVus(), es = l.map(encEtat), nr = es.filter(e => e.retard).length, tuile = (n, v, c) => `<div class="ek ${c || ""}"><small>${n}</small><b>${v}</b></div>`;
-  $("eBody").innerHTML = `${encVieux()}${encSrv && encErr ? `<p class="shwarn" role="alert">${esc(encErr)} Les chiffres affichés sont ceux de la lecture précédente.</p>` : ""}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">Vue commercial</button><button type="button" data-ev="1" aria-pressed="${encDir}">Vue direction</button></div>` : ""}
+  $("eBody").innerHTML = `<div id="eEnv">${encEtatEnvoi()}</div>${encVieux()}${encSrv && encErr ? `<p class="shwarn" role="alert">${esc(encErr)} Les chiffres affichés sont ceux de la lecture précédente.</p>` : ""}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">Vue commercial</button><button type="button" data-ev="1" aria-pressed="${encDir}">Vue direction</button></div>` : ""}
     ${encDir ? "" : encAFaire()}
     <div class="eks">${tuile("Encours total", eur(Math.round(encSum(es, e => e.du))))}${tuile("En retard" + encMinimum(), eur(Math.round(encSum(es, e => e.retard))), "bad")}${tuile("Clients en retard", nr.toLocaleString("fr-FR") + " sur " + l.length.toLocaleString("fr-FR"))}</div>
     ${encDir ? encTableau() : ""}
@@ -1745,15 +1746,15 @@ function encFiche() {
     <p class="ewhy ${ENC_NIV[e.niv][0]}">${ENC_NIV[e.niv][1]}${e.retard ? " : " + esc(e.why) : ""}</p>
     <div class="eks two"><div class="ek"><small>Encours</small><b>${eur(e.du)}</b></div><div class="ek bad"><small>En retard${encMinimum()}</small><b>${eur(e.retard)}</b></div></div>
     ${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}
-    <h4>Qu'a répondu le client ?</h4><div class="eact ert">${Object.keys(ENC_T).map(k => `<button type="button" data-en="${k}" aria-pressed="${!!f && f.t === k}" ${encEnvoi ? "disabled" : ""}>${ENC_T[k][0]}</button>`).join("")}</div>
-    ${f ? `<div class="efm">${f.t === "promesse" ? "" : `<p class="eqa" id="eQa">Quelle est la prochaine action ?</p><div class="cchips" role="group" aria-labelledby="eQa">${ENC_ACTIONS[f.t].map(a => `<button type="button" data-eac="${esc(a)}" aria-pressed="${f.act === a}" ${encEnvoi ? "disabled" : ""}>${a}</button>`).join("")}</div>`}
-      <label class="fl"><span>${f.t === "promesse" ? "Date de règlement promise" : `À faire le (dans ${ENC_SUITE[f.t]} jours au plus)`}</span><input type="date" id="eDt" value="${esc(f.pour)}" min="${encIso(encMin(f.t))}" max="${encIso(ENC_SUITE[f.t])}" ${encEnvoi ? "disabled" : ""}></label>
-      <label class="fl"><span>${ENC_T[f.t][2]}</span><input id="eCm" autocomplete="off" maxlength="200" value="${esc(f.txt)}" ${encEnvoi ? "disabled" : ""}></label><p class="hint ehint">${revient}</p>
-      <button type="button" class="primary wide" data-ea="ok" ${encEnvoi ? "disabled" : ""}>${encEnvoi ? "Enregistrement…" : "Enregistrer"}</button></div>` : ""}
+    <h4>Qu'a répondu le client ?</h4><div class="eact ert">${Object.keys(ENC_T).map(k => `<button type="button" data-en="${k}" aria-pressed="${!!f && f.t === k}">${ENC_T[k][0]}</button>`).join("")}</div>
+    ${f ? `<div class="efm">${f.t === "promesse" ? "" : `<p class="eqa" id="eQa">Quelle est la prochaine action ?</p><div class="cchips" role="group" aria-labelledby="eQa">${ENC_ACTIONS[f.t].map(a => `<button type="button" data-eac="${esc(a)}" aria-pressed="${f.act === a}">${a}</button>`).join("")}</div>`}
+      <label class="fl"><span>${f.t === "promesse" ? "Date de règlement promise" : `À faire le (dans ${ENC_SUITE[f.t]} jours au plus)`}</span><input type="date" id="eDt" value="${esc(f.pour)}" min="${encIso(encMin(f.t))}" max="${encIso(ENC_SUITE[f.t])}"></label>
+      <label class="fl"><span>${ENC_T[f.t][2]}</span><input id="eCm" autocomplete="off" maxlength="200" value="${esc(f.txt)}"></label><p class="hint ehint">${revient}</p>
+      <button type="button" class="primary wide" data-ea="ok">Enregistrer</button></div>` : ""}
     <h4>${encSur() ? "Détail de l'encours" : "Ancienneté des factures"}</h4><div class="etw"><table class="etab"><thead><tr><th scope="col">${encSur() ? "Échéance" : "Âge"}</th><th scope="col">Montant</th><th scope="col">Situation</th></tr></thead><tbody>${lignes}</tbody></table></div>
     <p class="hint ehint">Délai de paiement : ${esc((c.delai || "").trim() || "non indiqué, 30 jours retenus")}.${base === "facture" ? " La balance donne l'âge des factures, pas leur échéance : le retard affiché est un minimum." : ""}</p>
     ${e.retard ? `<details class="more emg"><summary>Message à envoyer au client</summary><textarea class="lkta" id="eTxt" rows="11" aria-label="Message au client">${esc(encTexte(c))}</textarea><div class="eact">${!isDesktop() && navigator.share ? `<button type="button" data-ea="part">Envoyer par une autre appli</button>` : ""}<button type="button" data-ea="cop">Copier le texte</button></div><p class="hint" id="eCop" role="status"></p></details>` : ""}
-    <h4>Historique</h4>${c.n.length ? `<ul class="nl">${c.n.map(x => `<li class="ehi"><b>${ENC_T[x.t][1]}${x.t === "promesse" ? " pour le " + encDate(x.pour) : ""}</b>${x.t !== "promesse" && x.act ? `<small><strong>${esc(x.act)}${x.pour ? " le " + encDate(x.pour) : ""}</strong></small>` : ""}<small>${encDate(x.le)}${x.par ? " · " + esc(x.par) : ""}${x.txt ? " · " + esc(x.txt) : ""}</small></li>`).join("")}</ul>` : `<p class="hint ehint">Aucune réponse notée pour ce client.</p>`}`;
+    <h4>Historique</h4>${c.n.length ? `<ul class="nl">${c.n.map(x => `<li class="ehi"><b>${ENC_T[x.t][1]}${x.t === "promesse" ? " pour le " + encDate(x.pour) : ""}</b>${x.t !== "promesse" && x.act ? `<small><strong>${esc(x.act)}${x.pour ? " le " + encDate(x.pour) : ""}</strong></small>` : ""}<small>${encDate(x.le)}${x.par ? " · " + esc(x.par) : ""}${x.txt ? " · " + esc(x.txt) : ""}${x.ref && encSrv ? " · en attente d'enregistrement" : ""}</small></li>`).join("")}</ul>` : `<p class="hint ehint">Aucune réponse notée pour ce client.</p>`}`;
 }
 const encDraw = () => { if ($("encv").classList.contains("hidden")) return; $("eInfo").textContent = encSrv || !encRelie() ? "Balance du " + encDate(encD().date) + encD().date.replace(/^(\d{4}).*/, "/$1") : ""; if (encId !== null && encNomC()) encFiche(); else encHome(); };
 const ENC_ERR = {
@@ -1781,37 +1782,84 @@ function encPanne(e) {
 // Appelée directement par le toucher : rien avant getToken, sinon l'iPhone bloque la fenêtre de connexion (voir prepareJeton).
 // discret = sans toucher (ouverture de l'app) : seulement si la connexion est déjà là, et sans message d'erreur.
 async function encLire(discret) {
-  if (encEtape || encEnvoi || (discret && !jetonOk())) return;
-  const jeton = getToken(), tour = encTour; encErr = ""; encEtape = "Lecture de votre liste…"; if (!discret) encDraw();
+  if (encEtape || (discret && !jetonOk())) return;
+  const jeton = getToken(), tour = encTour, debut = Date.now(); encErr = ""; encEtape = "Lecture de votre liste…"; if (!discret) encDraw();
   try {
     await jeton; const r = (await viaScript("encours", { test: TEST })).encours;
     if (!r || !Array.isArray(r.clients) || !r.base) throw new Error("script de suivi à mettre à jour");
     if (tour !== encTour) return;
-    const passe = !encSrv; encSrv = r; encEx = null; encLu = Date.now(); encCompte();
+    const passe = !encSrv; encSrv = r; encEx = null; encLu = Date.now(); encReposer(debut); encCompte(); if (encAttente().length) encEnvoyer();
     if (passe) { encDir = r.role === "direction" && !r.codes.length; encCom = null; encMail = false; encOk = ""; if (encId !== null) { encForm = null; history.back(); } } // une fiche de l'exemple était ouverte
   } catch (e) { if (tour === encTour && !discret) encErr = encPanne(e); }
   finally { if (tour === encTour) { encEtape = ""; if (!encForm) encDraw(); renderHome(); } }
 }
 const encMaj = () => { if (TEST && encRelie() && !encEtape) encLire(true); }; // tient la pastille à jour, sans fenêtre de connexion
-async function encNoter() {
-  const c = encNomC(), f = encForm, tour = encTour; if (encEnvoi || !c || !f) return;
-  f.txt = $("eCm").value.trim();
+/* Réponses en attente : le script met plusieurs secondes à répondre, le commercial n'attend pas. La réponse est prise en compte tout de suite,
+   envoyée en arrière-plan, et gardée dans la tablette jusqu'à la confirmation de Google : code client et texte saisi, jamais le nom ni les montants. */
+const encFile = () => { try { const l = JSON.parse(ls.get("encFile")); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+const encFileSet = l => ls.set("encFile", JSON.stringify(l));
+const encAttente = () => { const qui = (encSrv ? encSrv.compte : ls.get("email") || "").toLowerCase(); return encRelie() ? encFile().filter(x => x.compte === qui) : []; };
+let encPartis = [], encStop = ""; // réponses confirmées depuis peu ; raison de l'arrêt du dernier envoi
+const encDeNote = x => ({ t: x.t, le: x.le, pour: x.pour, txt: x.txt, act: x.act, par: "", ref: x.ref });
+const encMeme = (n, x) => n.t === x.t && n.pour === x.pour && (n.txt || "") === x.txt && n.act === x.act && n.le >= x.le;
+// Une lecture faite pendant un envoi ne contient pas encore la réponse : on la repose. Déjà dans le Sheet (réponse de Google perdue) : on ne la renvoie pas.
+function encReposer(debut) {
+  const deja = encAttente().filter(x => { const c = encSrv.clients.find(k => k.id === x.client); return c && c.n.some(n => encMeme(n, x)); }).map(x => x.ref);
+  if (deja.length) encFileSet(encFile().filter(x => !deja.includes(x.ref)));
+  encPartis = encPartis.filter(x => x.fin > debut);
+  encAttente().concat(encPartis.filter(x => x.compte === encSrv.compte.toLowerCase())).forEach(x => {
+    const c = encSrv.clients.find(k => k.id === x.client); if (c && !c.n.some(n => encMeme(n, x))) c.n.unshift(encDeNote(x));
+  });
+}
+const encVu = () => { if ($("eEnv")) $("eEnv").innerHTML = encEtatEnvoi(); renderHome(); }; // seule cette zone change : ne jamais redessiner pendant une saisie ou une recherche
+// Un seul envoi à la fois, dans l'ordre. jeton = getToken() appelé dans le toucher
+async function encEnvoyer(jeton) {
+  if (encEnvoi) { if (jeton) jeton.catch(() => {}); return; }
+  encEnvoi = true; encStop = ""; const vus = new Set(); let x;
+  try {
+    await jeton;
+    while ((x = encAttente().find(y => !vus.has(y.ref)))) {
+      vus.add(x.ref); if (!jetonOk()) throw new Error("auth");
+      const mini = encIso(encMin(x.t)); if (x.pour < mini) { x.pour = mini; encFileSet(encFile().map(y => y.ref === x.ref ? { ...y, pour: mini } : y)); } // envoi repris un autre jour : la suite se fait au plus tôt demain
+      try {
+        const note = (await viaScript("encours-note", { client: x.client, type: x.t, pour: x.pour, act: x.act, txt: x.txt, ref: x.ref, test: TEST })).note; if (!note) throw new Error("script de suivi à mettre à jour");
+        encPartis.push({ ...x, fin: Date.now() }); encFileSet(encFile().filter(y => y.ref !== x.ref)); encPose(x, note);
+      } catch (e) {
+        if (!/encours-(note|acces)$/.test(e.message)) throw e;
+        encFileSet(encFile().map(y => y.ref === x.ref ? { ...y, refus: encPanne(e) } : y)); // refusée : les autres peuvent quand même partir
+      }
+      encVu();
+    }
+  } catch (e) { encStop = encPanne(e); }
+  encEnvoi = false; if (encAttente().length) { encOk = ""; const v = $("eBody").querySelector(".pnone"); if (v) v.remove(); } // ne pas laisser « C'est noté » à côté de l'alerte
+  encVu();
+}
+function encPose(x, note) { // note confirmée, ou null = réponse abandonnée
+  const c = encSrv && encSrv.clients.find(k => k.id === x.client), i = c ? c.n.findIndex(n => n.ref === x.ref) : -1;
+  if (i >= 0) c.n.splice(i, 1, ...(note ? [note] : [])); encCompte();
+}
+function encEtatEnvoi() {
+  const l = encSrv ? encAttente() : []; if (!l.length) return "";
+  const nom = x => { const c = encSrv.clients.find(k => k.id === x.client); return esc(c ? c.nom : x.client); }, refus = l.filter(x => x.refus), att = l.filter(x => !x.refus);
+  if (encEnvoi) return `<p class="hint ehint" role="status">${plur(l.length, "réponse", "réponses")} en cours d'enregistrement. Vous pouvez continuer.</p>`;
+  return (att.length ? `<div class="shwarn" role="alert"><b>${plur(att.length, "réponse n'est pas encore enregistrée", "réponses ne sont pas encore enregistrées")}</b> : ${att.map(nom).join(", ")}. ${esc(encStop)} Rien n'est perdu, la tablette garde votre saisie.<div class="eact"><button type="button" data-er="1">Réessayer</button></div></div>` : "")
+    + refus.map(x => `<div class="shwarn" role="alert"><b>Réponse refusée</b> : ${nom(x)}, ${ENC_T[x.t][0].toLowerCase()}${x.txt ? ", « " + esc(x.txt) + " »" : ""}. ${esc(x.refus)}<div class="eact"><button type="button" data-er="1">Réessayer</button><button type="button" data-ex="${esc(x.ref)}">Supprimer cette réponse</button></div></div>`).join("");
+}
+function encNoter() {
+  const c = encNomC(), f = encForm; if (!c || !f) return;
+  f.txt = $("eCm").value.replace(/\s+/g, " ").trim();
   if (!f.act) { encErr = "Choisissez la prochaine action."; encDraw(); return; }
   f.pour = $("eDt").value; if (!f.pour || f.pour < encIso(encMin(f.t)) || f.pour > encIso(ENC_SUITE[f.t])) { encErr = "Choisissez une date entre le " + encDate(encIso(encMin(f.t))) + " et le " + encDate(encIso(ENC_SUITE[f.t])) + "."; encDraw(); return; }
   if (f.t === "litige" && !f.txt) { encErr = "Indiquez en quelques mots le motif du litige."; encDraw(); return; }
-  let note = { t: f.t, le: encAuj(), pour: f.pour, txt: f.txt, act: f.act, par: "" };
-  if (encSrv) {
-    const jeton = getToken(); encErr = ""; encEnvoi = true; encDraw(); // rien avant getToken (iPhone)
-    try { await jeton; note = (await viaScript("encours-note", { client: c.id, type: f.t, pour: f.pour, act: f.act, txt: f.txt, test: TEST })).note; if (!note) throw new Error("script de suivi à mettre à jour"); }
-    catch (e) { encEnvoi = false; if (tour === encTour) { encErr = "Réponse non enregistrée. " + encPanne(e); encDraw(); } return; }
-    encEnvoi = false; if (tour !== encTour) return;
-  }
-  c.n.unshift(note); encErr = ""; encCompte(); renderHome();
-  const n = encJournee().jour.length; encOk = "C'est noté. " + (n ? "Il reste " + plur(n, "client", "clients") + " pour aujourd'hui." : "Votre liste du jour est terminée.");
-  if (encDir) encOk = "C'est noté.";
-  if (encForm === f && encId === c.id) { encTop = 0; encForm = null; history.back(); } else encDraw(); // la fiche a pu être quittée pendant l'envoi
+  const x = { ref: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10), compte: encSrv ? encSrv.compte.toLowerCase() : "", client: c.id, t: f.t, le: encAuj(), pour: f.pour, txt: f.txt, act: f.act };
+  const jeton = encSrv && getToken(); // directement dans le toucher (iPhone)
+  if (encSrv) encFileSet(encFile().concat(x));
+  c.n.unshift(encDeNote(x)); encErr = ""; encCompte();
+  const n = encJournee().jour.length; encOk = encDir ? "C'est noté." : "C'est noté. " + (n ? "Il reste " + plur(n, "client", "clients") + " pour aujourd'hui." : "Votre liste du jour est terminée.");
+  encTop = 0; encForm = null; renderHome(); if (encSrv) encEnvoyer(jeton); history.back();
 }
-function encOubli() { encTour++; encSrv = null; encEtape = encErr = ""; encEnvoi = false; }
+addEventListener("online", () => { if (TEST && jetonOk() && encAttente().length) encEnvoyer(); });
+function encOubli() { encTour++; encSrv = null; encEtape = encErr = ""; }
 function openEnc() {
   if (!TEST) return;
   encId = null; encForm = null; encOk = encErr = ""; encDir = !!encSrv && encSrv.role === "direction" && !encSrv.codes.length; encCom = null; encTous = false; encMail = false; encPlus = 0; prepareJeton();
@@ -1831,6 +1879,8 @@ $("eBody").onclick = async ev => {
   const b = ev.target.closest("button"); if (!b) return; const d = b.dataset, box = $("encv").querySelector(".sbody");
   if (b.id === "eLire") { encLire(); return; }
   if (d.ea === "ok") { encNoter(); return; }
+  if (d.er) { const jeton = getToken(); encEnvoyer(jeton); encDraw(); return; }
+  if (d.ex) { const x = encFile().find(y => y.ref === d.ex); encFileSet(encFile().filter(y => y.ref !== d.ex)); if (x) encPose(x, null); encOk = ""; encDraw(); renderHome(); return; }
   if (d.ea === "part") { try { await navigator.share({ text: $("eTxt").value }); } catch (e) { if (!e || e.name !== "AbortError") $("eCop").textContent = "Envoi impossible sur cet appareil."; } return; }
   if (d.ea === "cop") { try { await navigator.clipboard.writeText($("eTxt").value); $("eCop").textContent = "Texte copié."; } catch (e) { $("eCop").textContent = "Copie impossible : sélectionnez le texte du message."; } return; }
   if (d.ec) { encTop = box.scrollTop; encId = d.ec; encForm = null; encOk = encErr = ""; history.pushState({ e: 2 }, ""); encDraw(); box.scrollTop = 0; return; }
@@ -1888,7 +1938,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.46";
+const APPV = "v2.47";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2061,7 +2111,7 @@ function askLogout() {
   $("mt").textContent = "Se déconnecter ?";
   $("mBody").innerHTML = `<p>Tous les catalogues et documents enregistrés sur cette tablette seront supprimés.</p>
     <p>Pour vous reconnecter, il faudra du réseau (Wi-Fi de préférence) et retélécharger l'ensemble des documents.</p>
-    ${dossiersPerdus()}${off ? '<p><strong>Vous êtes actuellement sans réseau : vous ne pourrez pas vous reconnecter tout de suite.</strong></p>' : ""}
+    ${dossiersPerdus()}${TEST && encAttente().length ? `<p><strong>${plur(encAttente().length, "réponse d'encours n'est pas encore enregistrée et sera perdue", "réponses d'encours ne sont pas encore enregistrées et seront perdues")}.</strong></p>` : ""}${off ? '<p><strong>Vous êtes actuellement sans réseau : vous ne pourrez pas vous reconnecter tout de suite.</strong></p>' : ""}
     <div class="mrow"><button id="noOut">Annuler</button><button class="danger" id="doOut">Se déconnecter</button></div>`;
   $("ok").classList.add("hidden");
   $("ov").classList.remove("hidden");
