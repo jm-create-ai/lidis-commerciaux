@@ -1687,7 +1687,7 @@ const encCarte = (c, e, com) => `<button type="button" class="ecl" data-ec="${es
 // La liste s'affiche par paquets de 100 pour rester rapide, la suite arrive en descendant : aucun client n'est jamais caché
 const ENC_MAX = 100, ENC_REPS = 6; let encLim = ENC_MAX, encTrouves = [], encReps = false;
 // Colonnes du tableau de la direction ; un second toucher sur la même colonne inverse l'ordre
-const ENC_COLS = [["nom", "Commercial"], ["du", "Encours"], ["ret", "En retard"], ["vieux", "Plus de 30 j"], ["voir", "À voir"]]; let encTri = "ret", encSens = -1;
+const ENC_COLS = [["nom", "Commercial"], ["du", "Encours"], ["ret", "En retard"], ["t0", "1 à 30 j"], ["t1", "31 à 60 j"], ["t2", "61 à 90 j"], ["t3", "+ de 90 j"], ["voir", "À voir"]]; let encTri = "ret", encSens = -1;
 function encListe() {
   const q = nrm($("eq").value.trim());
   encTrouves = encVus().filter(c => !q || nrm(c.nom + " " + c.id).includes(q)).map(c => [c, encEtat(c)]).filter(([, e]) => encTous || q || e.retard)
@@ -1709,14 +1709,23 @@ function encAFaire() {
     ${encPlus && reste.length ? `<h4>En avance sur la suite</h4>${reste.slice(0, encPlus).map(o => encCarte(o.c, encEtat(o.c))).join("")}` : ""}
     ${reste.length ? `<p class="hint ehint">${plur(reste.length, "autre client en retard attend", "autres clients en retard attendent")} une première action.</p>${suite > 0 ? `<button type="button" id="ePlus">Voir les suivants</button>` : ""}` : ""}</section>`;
 }
+// Le retard d'un client par tranche. Un avoir ou un acompte se déduit de la dette la plus ancienne : la somme des quatre tranches est toujours égale au retard affiché
+function encTranches(c, retard) {
+  const ages = [encSur() ? 1 : 0, 31, 61, 91], t = c.t.map((v, i) => ages[i] > c.max && v > 0 ? v : 0); let moins = encRond_(t.reduce((s, v) => s + v, 0) - retard);
+  for (let i = 3; i >= 0 && moins > 0; i--) { const d = Math.min(t[i], moins); t[i] = encRond_(t[i] - d); moins = encRond_(moins - d); }
+  return t;
+}
 function encTableau() {
   const g = new Map(Object.keys(encD().noms).map(k => [k, []])); encD().clients.forEach(c => { if (!g.has(c.com)) g.set(c.com, []); g.get(c.com).push(c); });
   // Les plus gros retards d'abord, puis le tri choisi ; le tableau est replié pour que la liste des clients reste à portée
-  const l = [...g].map(([k, cl]) => { const es = cl.map(encEtat); return { k, nom: encNom(k), du: encSum(es, e => e.du), ret: encSum(es, e => e.retard), vieux: encSum(es.filter(e => e.j > 30), e => e.retard), voir: es.filter(e => e.x).length }; })
+  const somme = cl => { const es = cl.map(encEtat), t = [0, 0, 0, 0]; cl.forEach((c, i) => encTranches(c, es[i].retard).forEach((v, n) => { t[n] += v; }));
+    return { du: encSum(es, e => e.du), ret: encSum(es, e => e.retard), t0: t[0], t1: t[1], t2: t[2], t3: t[3], voir: es.filter(e => e.x).length }; };
+  const cases = x => ENC_COLS.slice(1).map(([id]) => `<td class="${id === "t3" && x.t3 >= .5 ? "bad" : ""}">${id === "voir" ? x.voir.toLocaleString("fr-FR") : eur(Math.round(x[id]))}</td>`).join("");
+  const l = [...g].map(([k, cl]) => ({ k, nom: encNom(k), ...somme(cl) }))
     .sort((a, b) => encSens * (encTri === "nom" ? a.nom.localeCompare(b.nom, "fr", { numeric: true }) : a[encTri] - b[encTri]) || b.ret - a.ret || b.du - a.du);
   const vus = l.filter((x, i) => encReps || i < ENC_REPS || x.k === encCom);
-  return `<div class="etw"><table class="etab edi"><thead><tr>${ENC_COLS.map(([id, nom]) => `<th scope="col" aria-sort="${encTri !== id ? "none" : encSens < 0 ? "descending" : "ascending"}"><button type="button" data-et="${id}">${nom}<i aria-hidden="true">${encTri !== id ? "↕" : encSens < 0 ? "▼" : "▲"}</i></button></th>`).join("")}</tr></thead><tbody>${vus.map(x =>
-    `<tr class="${encCom === x.k ? "on" : ""}"><th scope="row"><button type="button" data-ek="${esc(x.k)}" aria-pressed="${encCom === x.k}">${esc(encNom(x.k))}</button></th><td>${eur(Math.round(x.du))}</td><td>${eur(Math.round(x.ret))}</td><td>${eur(Math.round(x.vieux))}</td><td>${x.voir}</td></tr>`).join("")}</tbody></table></div>
+  return `<p class="hint ehint">Les jours de retard se comptent <b>après l'échéance</b> de la facture. Les quatre tranches additionnées donnent « En retard ».</p><div class="etw"><table class="etab edi"><thead><tr>${ENC_COLS.map(([id, nom]) => `<th scope="col" aria-sort="${encTri !== id ? "none" : encSens < 0 ? "descending" : "ascending"}"><button type="button" data-et="${id}">${nom}<i aria-hidden="true">${encTri !== id ? "↕" : encSens < 0 ? "▼" : "▲"}</i></button></th>`).join("")}</tr></thead><tbody>${vus.map(x =>
+    `<tr class="${encCom === x.k ? "on" : ""}"><th scope="row"><button type="button" data-ek="${esc(x.k)}" aria-pressed="${encCom === x.k}">${esc(encNom(x.k))}</button></th>${cases(x)}</tr>`).join("")}</tbody><tfoot><tr><th scope="row">Total</th>${cases(somme(encD().clients))}</tr></tfoot></table></div>
     ${l.length > ENC_REPS ? `<button type="button" class="esuite" id="eReps" aria-expanded="${encReps}">${encReps ? "Replier le tableau" : `Voir les ${l.length} commerciaux`}</button>` : ""}
     <p class="hint ehint">Touchez un titre de colonne pour trier, une seconde fois pour inverser. Touchez un commercial pour ne voir que ses clients. « À voir » : clients en retard qui attendent une action aujourd'hui, première action ou suite prévue.</p>`;
 }
@@ -1954,7 +1963,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.50";
+const APPV = "v2.51";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
