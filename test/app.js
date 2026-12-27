@@ -1684,13 +1684,20 @@ const ENC_NIV = [["ok", "À jour"], ["mid", "En retard"], ["bad", "Prioritaire"]
 const encDot = n => `<i class="edot ${ENC_NIV[n][0]}"></i><span class="vh">${ENC_NIV[n][1]}, </span>`;
 const encCarte = (c, e, com) => `<button type="button" class="ecl" data-ec="${esc(c.id)}">${encDot(e.niv)}<span class="et"><b>${esc(c.nom)}</b><small>${esc(e.why)}${com ? " · " + esc(encNom(c.com)) : ""}</small></span>
     <span class="em"><b>${eur(e.retard || e.du)}</b><small>${e.retard ? "en retard" : "d'encours"}</small></span></button>`;
-const ENC_MAX = 100;
+// La liste s'affiche par paquets de 100 pour rester rapide, la suite arrive en descendant : aucun client n'est jamais caché
+const ENC_MAX = 100, ENC_REPS = 6; let encLim = ENC_MAX, encTrouves = [], encReps = false;
 function encListe() {
-  const q = nrm($("eq").value.trim()), l = encVus().filter(c => !q || nrm(c.nom + " " + c.id).includes(q)).map(c => [c, encEtat(c)]).filter(([, e]) => encTous || q || e.retard)
+  const q = nrm($("eq").value.trim());
+  encTrouves = encVus().filter(c => !q || nrm(c.nom + " " + c.id).includes(q)).map(c => [c, encEtat(c)]).filter(([, e]) => encTous || q || e.retard)
     .sort((a, b) => b[1].niv - a[1].niv || b[1].retard - a[1].retard || b[1].du - a[1].du);
-  $("eList").innerHTML = l.slice(0, ENC_MAX).map(([c, e]) => encCarte(c, e, encDir && encCom === null)).join("") + (l.length > ENC_MAX ? `<p class="hint ehint">Les ${ENC_MAX} premiers clients sur ${l.length.toLocaleString("fr-FR")}. Utilisez la recherche pour trouver les autres.</p>` : "")
-    || `<p class="empty">${q ? "Aucun client trouvé." : encVus().length ? "Aucun client en retard." : "Aucun client avec un encours."}</p>`;
+  $("eList").innerHTML = encPaquet(0, encLim) || `<p class="empty">${q ? "Aucun client trouvé." : encVus().length ? "Aucun client en retard." : "Aucun client avec un encours."}</p>`;
 }
+function encPaquet(de, a) {
+  const l = encTrouves, reste = l.length - a, com = encDir && encCom === null;
+  return l.slice(de, a).map(([c, e]) => encCarte(c, e, com)).join("") + (reste > 0 ? `<button type="button" class="esuite" id="eSuite">Afficher la suite (${reste.toLocaleString("fr-FR")} ${reste > 1 ? "clients" : "client"})</button>` : "");
+}
+function encSuite() { const b = $("eSuite"); if (!b) return; b.remove(); $("eList").insertAdjacentHTML("beforeend", encPaquet(encLim, encLim + ENC_MAX)); encLim += ENC_MAX; }
+$("encv").querySelector(".sbody").addEventListener("scroll", () => { const b = $("eSuite"); if (b && b.getBoundingClientRect().top < innerHeight + 400) encSuite(); }, { passive: true });
 function encAFaire() {
   const { jour, faits, reste } = encJournee(), tot = faits + jour.length, suite = reste.length - encPlus;
   return `<section class="ejr" aria-labelledby="eJt"><div class="ejh"><h3 id="eJt">À faire aujourd'hui</h3>${tot ? `<span>${plur(faits, "fait", "faits")} sur ${tot}</span>` : ""}</div>
@@ -1702,9 +1709,12 @@ function encAFaire() {
 }
 function encTableau() {
   const g = new Map(Object.keys(encD().noms).map(k => [k, []])); encD().clients.forEach(c => { if (!g.has(c.com)) g.set(c.com, []); g.get(c.com).push(c); });
-  return `<div class="etw"><table class="etab edi"><thead><tr><th scope="col">Commercial</th><th scope="col">Encours</th><th scope="col">En retard</th><th scope="col">Plus de 30 j</th><th scope="col">À voir</th></tr></thead><tbody>${[...g].map(([k, l]) => {
-    const es = l.map(encEtat);
-    return `<tr class="${encCom === k ? "on" : ""}"><th scope="row"><button type="button" data-ek="${esc(k)}" aria-pressed="${encCom === k}">${esc(encNom(k))}</button></th><td>${eur(Math.round(encSum(es, e => e.du)))}</td><td>${eur(Math.round(encSum(es, e => e.retard)))}</td><td>${eur(Math.round(encSum(es.filter(e => e.j > 30), e => e.retard)))}</td><td>${es.filter(e => e.x).length}</td></tr>`; }).join("")}</tbody></table></div>
+  // Les plus gros retards d'abord ; le tableau est replié pour que la liste des clients reste à portée
+  const l = [...g].map(([k, cl]) => { const es = cl.map(encEtat); return { k, du: encSum(es, e => e.du), ret: encSum(es, e => e.retard), vieux: encSum(es.filter(e => e.j > 30), e => e.retard), voir: es.filter(e => e.x).length }; }).sort((a, b) => b.ret - a.ret || b.du - a.du);
+  const vus = l.filter((x, i) => encReps || i < ENC_REPS || x.k === encCom);
+  return `<div class="etw"><table class="etab edi"><thead><tr><th scope="col">Commercial</th><th scope="col">Encours</th><th scope="col">En retard</th><th scope="col">Plus de 30 j</th><th scope="col">À voir</th></tr></thead><tbody>${vus.map(x =>
+    `<tr class="${encCom === x.k ? "on" : ""}"><th scope="row"><button type="button" data-ek="${esc(x.k)}" aria-pressed="${encCom === x.k}">${esc(encNom(x.k))}</button></th><td>${eur(Math.round(x.du))}</td><td>${eur(Math.round(x.ret))}</td><td>${eur(Math.round(x.vieux))}</td><td>${x.voir}</td></tr>`).join("")}</tbody></table></div>
+    ${l.length > ENC_REPS ? `<button type="button" class="esuite" id="eReps" aria-expanded="${encReps}">${encReps ? "Replier le tableau" : `Voir les ${l.length} commerciaux`}</button>` : ""}
     <p class="hint ehint">Touchez un commercial pour ne voir que ses clients. « À voir » : clients en retard qui attendent une action aujourd'hui, première action ou suite prévue.</p>`;
 }
 // Balance déposée à la main : si elle est ancienne, un client affiché en retard a peut-être payé depuis
@@ -1716,7 +1726,7 @@ function encHome() {
   if (!encSrv && encRelie()) { // la vraie source est en cours de lecture : ne pas montrer l'exemple à la place
     $("eBody").innerHTML = encEtape ? `<p class="empty" role="status">${encEtape}</p>` : `${encErr ? `<p class="shwarn" role="alert">${esc(encErr)}</p>` : ""}<div class="eact"><button type="button" class="primary" id="eLire">Réessayer</button><button type="button" id="eEx">Revenir à l'exemple</button></div>`; return; }
   const cherche = $("eq") ? $("eq").value : "", l = encVus(), es = l.map(encEtat), nr = es.filter(e => e.retard).length, tuile = (n, v, c) => `<div class="ek ${c || ""}"><small>${n}</small><b>${v}</b></div>`;
-  $("eBody").innerHTML = `<div id="eEnv">${encEtatEnvoi()}</div>${encVieux()}${encSrv && encErr ? `<p class="shwarn" role="alert">${esc(encErr)} Les chiffres affichés sont ceux de la lecture précédente.</p>` : ""}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">Vue commercial</button><button type="button" data-ev="1" aria-pressed="${encDir}">Vue direction</button></div>` : ""}
+  $("eBody").innerHTML = `<div id="eEnv">${encEtatEnvoi()}</div>${encVieux()}${encSrv && encErr ? `<p class="shwarn" role="alert">${esc(encErr)} Les chiffres affichés sont ceux de la lecture précédente.</p>` : ""}${encChoix() ? `<div class="seg" role="group" aria-label="Vue"><button type="button" data-ev="0" aria-pressed="${!encDir}">${encD().role === "direction" ? "Mes clients" : "Vue commercial"}</button><button type="button" data-ev="1" aria-pressed="${encDir}">${encD().role === "direction" ? "Tous les clients" : "Vue direction"}</button></div>` : ""}
     ${encDir ? "" : encAFaire()}
     <div class="eks">${tuile("Encours total", eur(Math.round(encSum(es, e => e.du))))}${tuile("En retard" + encMinimum(), eur(Math.round(encSum(es, e => e.retard))), "bad")}${tuile("Clients en retard", nr.toLocaleString("fr-FR") + " sur " + l.length.toLocaleString("fr-FR"))}</div>
     ${encDir ? encTableau() : ""}
@@ -1727,7 +1737,7 @@ function encHome() {
       ${encMail ? `<div class="quote"><b>Encours : ${plur(encJournee().jour.length || 1, "client", "clients")} à voir aujourd'hui</b>Bonjour,
 
 Votre liste du jour est prête. Un appel suffit souvent : notez la réponse du client dans l'app, et il sort de votre liste.</div><p class="hint">Du lundi au vendredi, seulement s'il y a un client à voir. Ni nom de client ni montant dans l'e-mail. Cet envoi n'est pas encore programmé.</p>` : ""}`}`;
-  $("eq").value = cherche; $("eq").oninput = encListe; encListe();
+  $("eq").value = cherche; $("eq").oninput = () => { encLim = ENC_MAX; encListe(); }; encListe();
 }
 const encMin = t => t === "promesse" ? 0 : 1; // une suite se fait au plus tôt demain
 const encNomC = () => encD().clients.find(c => c.id === encId);
@@ -1789,7 +1799,7 @@ async function encLire(discret) {
     if (!r || !Array.isArray(r.clients) || !r.base) throw new Error("script de suivi à mettre à jour");
     if (tour !== encTour) return;
     const passe = !encSrv; encSrv = r; encEx = null; encLu = Date.now(); encReposer(debut); encCompte(); if (encAttente().length) encEnvoyer();
-    if (passe) { encDir = r.role === "direction" && !r.codes.length; encCom = null; encMail = false; encOk = ""; if (encId !== null) { encForm = null; history.back(); } } // une fiche de l'exemple était ouverte
+    if (passe) { encDir = r.role === "direction"; encLim = ENC_MAX; encCom = null; encMail = false; encOk = ""; if (encId !== null) { encForm = null; history.back(); } } // une fiche de l'exemple était ouverte
   } catch (e) { if (tour === encTour && !discret) encErr = encPanne(e); }
   finally { if (tour === encTour) { encEtape = ""; if (!encForm) encDraw(); renderHome(); } }
 }
@@ -1862,7 +1872,7 @@ addEventListener("online", () => { if (TEST && jetonOk() && encAttente().length)
 function encOubli() { encTour++; encSrv = null; encEtape = encErr = ""; }
 function openEnc() {
   if (!TEST) return;
-  encId = null; encForm = null; encOk = encErr = ""; encDir = !!encSrv && encSrv.role === "direction" && !encSrv.codes.length; encCom = null; encTous = false; encMail = false; encPlus = 0; prepareJeton();
+  encId = null; encForm = null; encReps = false; encOk = encErr = ""; encLim = ENC_MAX; encDir = !!encSrv && encSrv.role === "direction"; encCom = null; encTous = false; encMail = false; encPlus = 0; prepareJeton();
   $("encv").classList.remove("hidden"); document.body.style.overflow = "hidden"; history.pushState({ e: 1 }, "");
   if (encRelie() && (!encSrv || Date.now() - encLu > 6e5)) encLire(!!encSrv && isoJour(new Date(encLu)) === encAuj()); // plus de 10 minutes : on relit, et le premier toucher du jour redemande la connexion si besoin
   encDraw(); $("encv").querySelector(".sbody").scrollTop = 0;
@@ -1883,12 +1893,14 @@ $("eBody").onclick = async ev => {
   if (d.ex) { const x = encFile().find(y => y.ref === d.ex); encFileSet(encFile().filter(y => y.ref !== d.ex)); if (x) encPose(x, null); encOk = ""; encDraw(); renderHome(); return; }
   if (d.ea === "part") { try { await navigator.share({ text: $("eTxt").value }); } catch (e) { if (!e || e.name !== "AbortError") $("eCop").textContent = "Envoi impossible sur cet appareil."; } return; }
   if (d.ea === "cop") { try { await navigator.clipboard.writeText($("eTxt").value); $("eCop").textContent = "Texte copié."; } catch (e) { $("eCop").textContent = "Copie impossible : sélectionnez le texte du message."; } return; }
+  if (b.id === "eSuite") { encSuite(); return; }
   if (d.ec) { encTop = box.scrollTop; encId = d.ec; encForm = null; encOk = encErr = ""; history.pushState({ e: 2 }, ""); encDraw(); box.scrollTop = 0; return; }
-  if (b.id === "eEx") { encOubli(); ls.set("encRelie", ""); encDir = false; encCom = null; encOk = ""; }
-  else if (d.ev) { encDir = d.ev === "1"; encCom = null; encOk = ""; }
-  else if (d.ek !== undefined) encCom = encCom === d.ek ? null : d.ek;
-  else if (d.ef) encTous = d.ef === "1";
+  if (b.id === "eEx") { encLim = ENC_MAX; encOubli(); ls.set("encRelie", ""); encDir = false; encCom = null; encOk = ""; }
+  else if (d.ev) { encLim = ENC_MAX; encDir = d.ev === "1"; encCom = null; encOk = ""; }
+  else if (d.ek !== undefined) { encLim = ENC_MAX; encCom = encCom === d.ek ? null : d.ek; }
+  else if (d.ef) { encLim = ENC_MAX; encTous = d.ef === "1"; }
   else if (b.id === "ePlus") encPlus += ENC_PAR_JOUR;
+  else if (b.id === "eReps") encReps = !encReps;
   else if (b.id === "eMailB") encMail = !encMail;
   else if (d.en) { encErr = ""; encForm = encForm && encForm.t === d.en ? null : { t: d.en, act: d.en === "promesse" ? ENC_ACTIONS.promesse[0] : "", pour: encIso(d.en === "promesse" ? 7 : ENC_SUITE[d.en]), txt: encForm ? encForm.txt : "" }; }
   else if (d.eac) { encErr = ""; encForm.act = d.eac; }
@@ -1938,7 +1950,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.48";
+const APPV = "v2.49";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
