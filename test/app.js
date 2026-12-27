@@ -1745,7 +1745,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.29";
+const APPV = "v2.30";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -2331,14 +2331,15 @@ function stepHtml(n) {
     <h4>1. Alertes produits et retraits (DGCCRF)</h4>
     <div class="row">${inp("mailQualite", "E-mail qualité", { req: 1, type: "email" })}${same("mailQualite")}</div>
     ${inp("smsCrise", "Portable pour SMS de crise", { req: 1, type: "tel", half: 1 })}${inp("nomCrise", "Nom du responsable", { req: 1, half: 1 })}
-    <h4>2. Factures</h4>
+    <h4>2. Bons de livraison par e-mail</h4>
+    <div class="row">${inp("mailExploit", "E-mail pour les bons de livraison", { req: 1, type: "email" })}${same("mailExploit")}</div>
+    <div class="row">${inp("mailCompta", "Deuxième e-mail (facultatif), la comptabilité par exemple", { type: "email" })}${same("mailCompta")}</div>
+    <h4>3. Factures par facturation électronique (RFE)</h4>
     ${inp("idFacture", "Adresse de facturation électronique")}
     <p class="hint">Remplie avec le SIREN. À compléter si le client a une adresse plus précise : SIREN_SIRET, SIREN_SIRET_code de routage ou SIREN_suffixe.${f.facIdem ? "" : ` <b>Les factures sont au nom de ${esc(f.facSociete || "une autre société")} : si son SIREN est différent, indiquez-le ici.</b>`}</p>
-    <div class="row">${inp("mailExploit", "E-mail d'exploitation", { req: 1, type: "email" })}${same("mailExploit")}</div>
-    <div class="row">${inp("mailCompta", "E-mail de comptabilité", { type: "email" })}${same("mailCompta")}</div>
-    <h4>3. Catalogues et nouveautés</h4>
+    <h4>4. Catalogues et nouveautés</h4>
     <div class="row">${inp("mailCata", "E-mail pour les catalogues", { type: "email" })}${same("mailCata")}</div>
-    <h4>4. Accès au e-commerce LIDIS *</h4><p class="hint">Le client souhaite-t-il passer ses commandes sur le site ?</p>${chips("ecommerce", ["Oui", "Non"])}`;
+    <h4>5. Accès au e-commerce LIDIS *</h4><p class="hint">Le client souhaite-t-il passer ses commandes sur le site ?</p>${chips("ecommerce", ["Oui", "Non"])}`;
   }
   if (n === RECAP) return recapHtml();
   return `<h3>Pièces et signature</h3>
@@ -2370,9 +2371,9 @@ function missing(n) {
     need((f.creneaux || []).length, "moment de livraison"); need(dCur.ph.devanture, "photo de la devanture");
   } else if (n === 3) {
     need(mailOk(f.mailQualite), "e-mail qualité"); need(telOk(f.smsCrise), "portable SMS de crise"); need(f.nomCrise, "nom du responsable crise");
-    need(mailOk(f.mailExploit), "e-mail d'exploitation");
+    need(mailOk(f.mailExploit), "e-mail pour les bons de livraison");
     need(idFactureOk(f.idFacture), "adresse de facturation électronique valide (SIREN à 9 chiffres, seul ou suivi de « _ » et d'un complément)");
-    for (const k of ["mailCompta", "mailCata"]) if (f[k] && !mailOk(f[k])) m.push("e-mail " + (k === "mailCompta" ? "de comptabilité" : "catalogues") + " valide");
+    for (const k of ["mailCompta", "mailCata"]) if (f[k] && !mailOk(f[k])) m.push("e-mail " + (k === "mailCompta" ? "bons de livraison (deuxième)" : "catalogues") + " valide");
     need(f.ecommerce, "accès au e-commerce LIDIS (oui ou non)");
   } else if (n === SIGNATURE) {
     need(dCur.cgv && f.cgvOk, "acceptation des CGV"); need(f.sigNom, "nom du signataire"); need(f.qualite, "qualité du signataire"); need(dCur.sig, "signature");
@@ -2392,7 +2393,7 @@ function recapHtml() {
       ["Règlement", f.mode], ["Conditions", CL.reglement.join(" ; ")], ["Titulaire", f.titulaire], ["IBAN", fmtIban(f.iban)], ["BIC", f.bic]])}
     ${bloc(2, "Horaires et livraison", [["Ouverture", horTexte(f) || "Non renseignée"], ["Moment de livraison", (f.creneaux || []).join(", ")], ["Pas de livraison", (f.sansLiv || []).join(", ")], ["Consignes", (f.consignes || []).join(", ")],
       ["Commentaire", f.commentaire], ["Réception", [f.recepNom, f.recepTel].filter(Boolean).join(", ")], ["Position", dCur.gps ? "Enregistrée" : ""]])}
-    ${bloc(3, "E-mails et site", [["Alertes produits", f.mailQualite], ["SMS de crise", [f.nomCrise, f.smsCrise].filter(Boolean).join(", ")], ["Factures", [f.mailExploit, f.mailCompta].filter(Boolean).join(", ")], ["Facturation électronique", f.idFacture],
+    ${bloc(3, "E-mails et site", [["Alertes produits", f.mailQualite], ["SMS de crise", [f.nomCrise, f.smsCrise].filter(Boolean).join(", ")], ["Bons de livraison par e-mail", [f.mailExploit, f.mailCompta].filter(Boolean).join(", ")], ["Factures par RFE", f.idFacture],
       ["Catalogues", f.mailCata], ["Accès au e-commerce", f.ecommerce]])}`;
 }
 // Une réponse modifiée après la signature : ce que le client a signé n'est plus la fiche, il doit signer à nouveau
