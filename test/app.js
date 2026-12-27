@@ -1752,7 +1752,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.35";
+const APPV = "v2.36";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
@@ -1814,7 +1814,7 @@ async function ruptSend(box, commentaire) {
   const [wh] = box.dataset.rk.split("|");
   const st = t => { let m = box.querySelector(".rmsg"); if (!m) { m = document.createElement("span"); m.className = "rmsg"; box.appendChild(m); } m.textContent = t; };
   if (!navigator.onLine) return st("Pas de réseau : réessayez dès que la tablette est connectée.");
-  box.querySelectorAll("button").forEach(b => b.disabled = true); st("Envoi…");
+  box.querySelectorAll("button").forEach(b => b.disabled = true); st("Envoi en cours…"); box.classList.add("part");
   try {
     await getToken();
     const j = await viaScript("rupture", { wh, code: box.dataset.code, des: box.dataset.des, commentaire, test: TEST });
@@ -1823,7 +1823,7 @@ async function ruptSend(box, commentaire) {
     track("rupture", null, box.dataset.des + " (" + box.dataset.code + ")" + (j.sent ? " signalée" : " +1"));
     const a = [box.dataset.code, box.dataset.des];
     box.outerHTML = ruptBox(a, wh).replace("</div>", `<span class="rmsg">${j.sent ? "Merci : le service achats " + esc((WH.find(w => w[0] === wh) || [])[1] || "") + " est prévenu." : j.deja ? "Déjà compté." : "Merci : votre demande est ajoutée, sans nouvel e-mail."}</span></div>`);
-  } catch (e) { box.querySelectorAll("button").forEach(b => b.disabled = false); st("Envoi impossible (" + (e.message || "erreur") + ")."); }
+  } catch (e) { box.classList.remove("part"); box.querySelectorAll("button").forEach(b => b.disabled = false); st("Envoi impossible. " + motifEnvoi(e.message)); }
 }
 document.addEventListener("click", e => {
   const b = e.target.closest(".rbox button"); if (!b) return;
@@ -1886,14 +1886,14 @@ function bugMenu() {
     const tx = $("bgTx").value.trim();
     if (!tx && !pics.length) return msg("Décrivez le problème ou ajoutez une capture.");
     if (!navigator.onLine) return msg("Pas de réseau : réessayez dès que la tablette est connectée.");
-    $("bgSend").disabled = true; msg("Envoi…");
+    $("bgSend").disabled = true; $("bgSend").innerHTML = `<i class="tourne" aria-hidden="true"></i>Envoi en cours`; msg("");
     try {
       await getToken();
       const j = await viaScript("signalement", { texte: tx, infos: bugContext(), images: pics });
       if (!j.sent) throw new Error("script de suivi à mettre à jour");
       track("signalement", null, tx.slice(0, 80));
       msg("Merci, votre signalement a bien été envoyé."); $("bgSend").textContent = "Envoyé ✓";
-    } catch (e) { $("bgSend").disabled = false; msg("Envoi impossible (" + (e.message || "erreur") + "). Réessayez plus tard."); }
+    } catch (e) { $("bgSend").disabled = false; $("bgSend").textContent = "Envoyer le signalement"; msg("Envoi impossible. " + motifEnvoi(e.message)); }
   };
 }
 $("bugBtn").onclick = () => { bugFrom = "accueil" + (cat !== "all" ? " › " + cat : "") + ($("q").value.trim() ? " › recherche « " + $("q").value.trim() + " »" : ""); bugMenu(); };
@@ -1974,7 +1974,7 @@ addEventListener("offline", () => { $("state").textContent = stateText(); });
 if (TEST) {
   document.title = "TEST – " + document.title;
   const b = document.createElement("div"); b.id = "testBand";
-  b.textContent = "VERSION DE TEST " + APPV + " · ne pas utiliser chez les clients";
+  b.textContent = "TEST " + APPV + " · pas chez les clients";
   b.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#d62828;color:#fff;font:700 13px/1.2 Montserrat,sans-serif;text-align:center;padding:5px 8px;pointer-events:none;opacity:.92";
   document.body.appendChild(b); document.body.style.paddingBottom = "28px";
 }
@@ -2001,7 +2001,7 @@ const RECAP = 4, SIGNATURE = 5;
 const dSave = async () => { if (dCur) dCur.updated = Date.now(); await put("meta", "dossiers", dossiers); };
 const dNew = () => ({ id: "D" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), created: Date.now(), updated: Date.now(), status: "brouillon",
   f: { activite: "", livIdem: true, facIdem: true, horaires: {}, creneaux: [CL.creneaux[0]], sansLiv: [], consignes: [], qualite: "Gérant" }, ph: {}, sig: "", gps: null });
-const statusLabel = d => ({ brouillon: ["À terminer", "draft"], attente: ["En attente d'envoi", "wait"], envoi: ["Envoi en cours…", "wait"], envoye: ["Reçu par l'ADV", "ok"], erreur: ["Envoi à refaire", "err"] })[d.status] || ["", ""];
+const statusLabel = d => envois.has(d.id) ? ["Envoi en cours…", "wait"] : ({ brouillon: ["À terminer", "draft"], attente: ["En attente d'envoi", "wait"], envoye: ["Reçu par l'ADV", "ok"], erreur: ["Envoi à refaire", "err"] })[d.status] || ["", ""];
 
 // Petits outils de contrôle
 const digits = s => String(s || "").replace(/\D/g, "");
@@ -2072,12 +2072,55 @@ $("dossiers").onclick = e => {
 function askSend(d) {
   prepareJeton();
   $("mt").textContent = d.f.raison || "Dossier client";
-  $("mBody").innerHTML = `<p>${d.status === "erreur" ? d.errCo ? "La connexion à Google est à refaire : elle sera demandée à l'envoi." : `L'envoi n'a pas abouti${d.err ? " (" + esc(d.err.replace(/\.$/, "")) + ")" : ""}.` : "Ce dossier est complet et attend du réseau pour partir."}</p>
-    <div class="mrow"><button class="primary" id="dSendNow">Envoyer maintenant</button><button id="dEdit">Modifier</button></div><p class="shmsg" id="dMsg"></p>`;
   $("ov").dataset.key = ls.get("seenMsg") || ""; $("ov").classList.remove("hidden");
   $("ok").textContent = "Fermer"; $("ok").onclick = () => { $("ov").classList.add("hidden"); $("mt").textContent = "Quoi de neuf"; $("ok").textContent = "C'est noté"; $("ok").onclick = closeNews; };
-  $("dSendNow").onclick = async () => { $("dMsg").textContent = "Envoi…"; const r = await sendDossier(d, true); $("dMsg").textContent = r ? "Dossier envoyé." : "Envoi impossible : " + (d.err || "pas de réseau").replace(/\.$/, "") + "."; };
-  $("dEdit").onclick = () => { $("ok").onclick(); d.status = "brouillon"; dSave(); openClient(d); };
+  const suivre = envoi => {
+    envoiVue($("mBody"), "Envoi du dossier"); const vue = $("mBody").firstElementChild;
+    envoi.then(() => { if (vue.isConnected) dessine(); }); // fenêtre fermée ou remplacée entre-temps : rien à afficher
+  };
+  const dessine = () => {
+    if (d.status === "envoye") { $("mBody").innerHTML = `<div class="done"><h3>✓ Dossier envoyé</h3><p>Le site et le dépôt l'ont reçu${d.clientMail ? `, et le client reçoit par e-mail ${d.clientMail}` : ""}.</p></div>`; return; }
+    $("mBody").innerHTML = (d.status === "erreur" ? d.errCo ? `<p>La connexion à Google est à refaire : elle sera demandée à l'envoi.</p>` : motifHtml(d.err) : `<p>Ce dossier est complet. Il partira dès qu'il y a du réseau.</p>`)
+      + `<div class="mrow"><button class="primary" id="dSendNow">Envoyer maintenant</button><button id="dEdit">Modifier</button></div><p class="shmsg" id="dMsg" role="status"></p>`;
+    $("dSendNow").onclick = () => { if (!navigator.onLine) { $("dMsg").textContent = "Pas de réseau pour l'instant."; return; } suivre(sendDossier(d, true)); };
+    $("dEdit").onclick = () => { $("ok").onclick(); d.status = "brouillon"; dSave(); openClient(d); };
+  };
+  if (envois.has(d.id)) suivre(envois.get(d.id)); else dessine();
+}
+
+/* Envoi en cours : visible, et jamais deux fois. Un second toucher rejoint l'envoi déjà parti (envois), il n'en lance pas d'autre. */
+const envois = new Map(); // identifiant du dossier → promesse de l'envoi en cours
+function envoiVue(box, titre) {
+  box.innerHTML = `<div class="envoi" role="status"><h3>${titre} en cours</h3><div class="convoi" aria-hidden="true"><i></i></div><p>Gardez l'app ouverte, cela peut prendre une minute.</p></div>`;
+  const p = box.querySelector(".envoi p");
+  setTimeout(() => { if (p.isConnected) p.textContent = "Toujours en cours : les photos et les PDF sont lourds. Gardez l'app ouverte."; }, 20000);
+}
+// Raison d'un échec, en clair. Le texte technique reste disponible, replié.
+const MOTIFS = [
+  [/^autorisation|googleapis\.com\/auth|pas autorisé à appeler|permission to call/i, "Le script LIDIS n'a pas encore le droit de ranger le dossier dans le Drive. Prévenez le responsable de l'app, puis renvoyez le dossier."],
+  [/load failed|failed to fetch|networkerror|network connection|abort|timed? ?out|délai/i, "La connexion a été coupée pendant l'envoi. Réessayez."],
+  [/lock|verrou/i, "Le serveur est occupé. Réessayez dans une minute."],
+  [/à mettre à jour|action inconnue/i, "Le script LIDIS doit d'abord être mis à jour. Prévenez le responsable de l'app."],
+  [/^trop de /i, "Le nombre d'envois du jour est atteint. Réessayez demain."],
+];
+function motifEnvoi(err) {
+  const t = String(err || ""), m = MOTIFS.find(x => x[0].test(t));
+  if (m) return m[1];
+  return t && t.length < 90 && !/https?:|exception|error|json|token/i.test(t) ? t.replace(/\.$/, "") + "." : "Le serveur n'a pas pu enregistrer l'envoi. Réessayez dans quelques minutes.";
+}
+const motifHtml = (err, titre = "<b>L'envoi n'a pas abouti.</b> ") => { const m = motifEnvoi(err), t = String(err || ""); return `<p>${titre}${esc(m)}</p>${t && t.replace(/\.$/, "") !== m.replace(/\.$/, "") ? `<details class="tech"><summary>Détail technique</summary><p>${esc(t)}</p></details>` : ""}`; };
+// Envoi au script. Réseau coupé en route (l'iPhone dit « Load failed ») : un second essai, sans risque de doublon car le script reconnaît l'identifiant.
+async function posteScript(corps) {
+  for (let essai = 1; ; essai++) {
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 240000);
+    try {
+      const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(corps), signal: stop.signal });
+      return await r.json();
+    } catch (e) {
+      if (essai > 1 || !(e instanceof TypeError) || !navigator.onLine) throw e;
+      await new Promise(ok => setTimeout(ok, 2000));
+    } finally { clearTimeout(t); }
+  }
 }
 
 /* Suite donnée au dossier : code client saisi par l'ADV (page compte.html, ouverte depuis son e-mail) et résultat de la
@@ -2134,7 +2177,7 @@ function askKbis(d) {
   $("mt").textContent = "Kbis : " + kbisNom(d);
   $("mBody").innerHTML = `<p>Dossier envoyé le ${new Date(d.sentAt).toLocaleDateString("fr-FR")} sans Kbis. ${p ? "Le Kbis est dans la tablette, il reste à l'envoyer." : "Ajoutez-le ici : il rejoint le dossier et part à l'ADV."}</p>
     ${suiviHtml(d)}
-    ${d.kbis.err && d.kbis.st === "erreur" ? `<p class="hint warn">L'envoi n'a pas abouti (${esc(d.kbis.err)}).</p>` : ""}
+    ${d.kbis.err && d.kbis.st === "erreur" ? motifHtml(d.kbis.err) : ""}
     <div class="ph"><div class="phl"><b>Kbis de moins de 3 mois</b><small>${p ? "✓ " + (p.type === "application/pdf" ? esc(p.name) : "photo enregistrée") : "Pas encore fourni"}</small></div>
       ${p && p.type !== "application/pdf" ? `<img src="${p.data}" alt="">` : ""}
       <label class="phb${p ? " alt" : ""}"><input type="file" accept="image/*,application/pdf" id="kFile" hidden>${p ? "Reprendre" : "Photo ou fichier"}</label></div>
@@ -2148,14 +2191,16 @@ function askKbis(d) {
     try { const ph = await readPhoto(file); d.ph = { ...d.ph, kbis: ph }; Object.assign(d.kbis, { st: "attente", err: "" }); await put("meta", "dossiers", dossiers); renderDossiers(); askKbis(d); }
     catch (err) { $("kMsg").textContent = err.message || "Photo impossible."; }
   };
-  if (p) $("kSend").onclick = async () => {
-    $("kSend").disabled = true; $("kMsg").textContent = "Envoi…";
-    const ok = await sendKbis(d, true);
-    if (!$("kSend")) return; // fenêtre fermée entre-temps
-    if (ok) { $("mBody").innerHTML = `<p><b>✓ Kbis envoyé à l'ADV</b> et rangé dans le dossier du client. Il a été effacé de la tablette.</p>`; return; }
-    $("kSend").disabled = false;
-    $("kMsg").textContent = d.kbis.st === "attente" ? "Pas de réseau : le Kbis partira à la prochaine mise à jour." : "Envoi impossible : " + d.kbis.err + ".";
+  const suivre = envoi => {
+    envoiVue($("mBody"), "Envoi du Kbis"); const vue = $("mBody").firstElementChild;
+    envoi.then(ok => {
+      if (!vue.isConnected) return; // fenêtre fermée entre-temps
+      if (ok) { $("mBody").innerHTML = `<div class="done"><h3>✓ Kbis envoyé à l'ADV</h3><p>Il est rangé dans le dossier du client et effacé de la tablette.</p></div>`; return; }
+      askKbis(d); if (d.kbis.st === "attente") $("kMsg").textContent = "Le Kbis partira à la prochaine mise à jour avec du réseau.";
+    });
   };
+  if (envois.has("kbis " + d.id)) suivre(envois.get("kbis " + d.id));
+  else if (p) $("kSend").onclick = () => suivre(sendKbis(d, true));
   else {
     $("kMail").onclick = () => { kbisMail(d); $("kMsg").textContent = "Votre messagerie s'ouvre avec le message prêt" + (d.f.email ? "." : " : ajoutez l'adresse du client."); };
     $("kDone").onclick = async () => { kbisFini(d); await put("meta", "dossiers", dossiers); renderDossiers(); close(); };
@@ -2163,19 +2208,22 @@ function askKbis(d) {
 }
 // Kbis reçu : plus rien à garder que le résumé
 function kbisFini(d) { d.kbis = { st: "ok", at: Date.now() }; d.ph = {}; delete d.f.email; }
-const kbisEnvois = new Set(); // envois en cours, pour ne jamais envoyer deux fois le même Kbis
-async function sendKbis(d, interactive) {
-  if (kbisEnvois.has(d.id) || !d.ph || !d.ph.kbis) return false;
+function sendKbis(d, interactive) { return enCours("kbis " + d.id, () => kbisEnvoi(d, interactive)); }
+// Lance l'envoi, ou rend celui qui est déjà en cours. Rien d'asynchrone avant : la connexion Google doit partir du toucher.
+function enCours(cle, lance) {
+  if (!envois.has(cle)) { const p = lance().finally(() => { envois.delete(cle); renderDossiers(); }); envois.set(cle, p); renderDossiers(); }
+  return envois.get(cle);
+}
+async function kbisEnvoi(d, interactive) {
+  if (!d.ph || !d.ph.kbis) return false;
   if (!navigator.onLine) { d.kbis.st = "attente"; await put("meta", "dossiers", dossiers); renderDossiers(); return false; }
-  kbisEnvois.add(d.id);
   try {
     const tok = interactive ? await getToken() : (token && tokenExp > Date.now() + 60000 ? token : null);
     if (!tok) { d.kbis.st = "attente"; return false; }
     const envoye = d.ph.kbis;
-    const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token: tok, action: "kbis", id: d.id, piece: envoye }) });
-    const j = await r.json();
+    const j = await posteScript({ token: tok, action: "kbis", id: d.id, piece: envoye });
     if (j && j.error === "auth") jetonRefuse();
-    if (!j || !j.ok) throw new Error((j && j.error) || "réponse invalide");
+    if (!j || !j.ok) throw new Error(j && j.error ? j.error + (j.detail ? " : " + j.detail : "") : "réponse invalide");
     if (!j.kbis) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
     if (d.ph.kbis !== envoye) { d.kbis.st = "attente"; return false; } // photo reprise pendant l'envoi
     kbisFini(d); track("client", null, "Kbis ajouté");
@@ -2183,7 +2231,7 @@ async function sendKbis(d, interactive) {
   } catch (e) {
     Object.assign(d.kbis, { st: "erreur", err: e.message || "erreur" }); reportError("Kbis client", e);
     return false;
-  } finally { kbisEnvois.delete(d.id); await put("meta", "dossiers", dossiers); renderDossiers(); }
+  } finally { await put("meta", "dossiers", dossiers); renderDossiers(); }
 }
 // Avertissement avant déconnexion : tout ce qui n'est pas parti serait effacé
 function dossiersPerdus() {
@@ -2448,7 +2496,7 @@ function drawStep() {
   $("cSteps").innerHTML = CL.steps.map((s, i) => `<button type="button" data-step="${i}" class="${i === dStep ? "on" : i < dStep ? "done" : ""}"${i === dStep ? ' aria-current="step"' : ""} aria-label="Étape ${i + 1} : ${esc(s)}"><i><b>${i < dStep ? "✓" : i + 1}</b><span>${s}</span></i></button>`).join("");
   drawNom();
   $("cBody").innerHTML = stepHtml(dStep);
-  $("cPrev").classList.toggle("hidden", dStep === 0);
+  $("cPrev").classList.toggle("hidden", dStep === 0);  $("cNext").disabled = false; // un envoi a pu rester en cours pour un autre dossier
   $("cNext").textContent = dStep === SIGNATURE ? "Valider et envoyer" : dRetour ? "Revenir au récapitulatif" : dStep === RECAP ? "Le client confirme ›" : "Suivant ›";
   $("cDel").classList.toggle("hidden", dCur.status !== "brouillon"); $("cClose").textContent = "Enregistrer et quitter";
   $("cErr").textContent = ""; $("cBody").scrollTop = 0; $("clientv").querySelector(".cbody").scrollTop = 0;
@@ -2517,10 +2565,14 @@ $("cNext").onclick = async () => {
   const d = dCur, site = d.f.site; d.status = "attente"; $("cDel").classList.add("hidden"); $("cClose").textContent = "‹ Retour"; d.validated = Date.now();
   // Rien d'autre avant sendDossier : la connexion Google doit partir de ce toucher (voir prepareJeton)
   const enreg = dSave(), envoi = sendDossier(d, true);
-  $("cNext").disabled = true; $("cErr").textContent = "Envoi du dossier…";
+  envoiEcran();
   try { await enreg; } catch (e) { reportError("Dossier client", e); }
   envoiFini(d, site, await envoi);
 };
+function envoiEcran() {
+  envoiVue($("cBody"), "Envoi du dossier"); document.querySelector(".cbody").scrollTop = 0;
+  $("cNext").disabled = true; $("cNext").innerHTML = `<i class="tourne" aria-hidden="true"></i>Envoi en cours`; $("cErr").textContent = ""; $("cPrev").classList.add("hidden");
+}
 // Fin de l'envoi : réussi, à refaire (connexion Google ou erreur), ou sans réseau
 function envoiFini(d, site, sent) {
   if (dCur !== d) return; // écran quitté pendant l'envoi
@@ -2528,10 +2580,10 @@ function envoiFini(d, site, sent) {
   $("cBody").innerHTML = sent
     ? `<div class="done"><h3>✓ Dossier envoyé</h3><ul><li>Le dossier complet est parti au site de ${esc(site)}.</li><li>La fiche livraison est partie au dépôt de ${esc(site)}.</li>${d.clientMail ? `<li>Le client reçoit par e-mail ${d.clientMail}.</li>` : ""}<li>Le dossier est rangé dans le Drive et suivi dans le tableau des ouvertures de compte.</li></ul><p class="hint">Les pièces, photos et signature ont été effacées de la tablette.</p></div>
       ${kbisOuvert(d) ? `<div class="kbis"><p><b>Il manque le Kbis</b><small>Ajoutez-le dès que vous l'avez, depuis « Mes dossiers clients ». L'app vous le rappellera.</small></p><div><button type="button" class="primary" id="cKbisMail">Le demander au client par e-mail</button></div></div>` : ""}`
-    : d.err && navigator.onLine
-    ? `<div class="done att"><h3>Le dossier n'est pas encore parti</h3><p>${d.errCo ? "La connexion à Google est à refaire. Touchez le bouton : le dossier partira juste après." : "L'envoi n'a pas abouti : " + esc(d.err.replace(/\.$/, "")) + "."}</p><button type="button" class="primary wide" id="cRenvoi">${d.errCo ? "Se reconnecter et envoyer" : "Réessayer l'envoi"}</button><p class="hint" style="margin:12px 0 0">Tout est enregistré sur l'appareil. Vous pouvez aussi l'envoyer plus tard, depuis « Création client ».</p></div>`
+    : navigator.onLine
+    ? `<div class="done att"><h3>Le dossier n'est pas encore parti</h3>${d.errCo ? "<p>La connexion à Google est à refaire. Touchez le bouton : le dossier partira juste après.</p>" : motifHtml(d.err, "")}<button type="button" class="primary wide" id="cRenvoi">${d.errCo ? "Se reconnecter et envoyer" : "Réessayer l'envoi"}</button><p class="hint" style="margin:12px 0 0">Tout est enregistré sur l'appareil. Vous pouvez aussi l'envoyer plus tard, depuis « Création client ».</p></div>`
     : `<div class="done att"><h3>Dossier enregistré, en attente d'envoi</h3><p>Pas de réseau pour l'instant.</p><p class="hint">Il partira à la prochaine mise à jour avec du réseau. Vous le retrouvez dans « Création client ».</p></div>`;
-  if ($("cRenvoi")) $("cRenvoi").onclick = async () => { const envoi = sendDossier(d, true); $("cRenvoi").disabled = true; $("cRenvoi").textContent = "Envoi…"; envoiFini(d, site, await envoi); };
+  if ($("cRenvoi")) $("cRenvoi").onclick = async () => { const envoi = sendDossier(d, true); envoiEcran(); envoiFini(d, site, await envoi); };
   if ($("cKbisMail")) $("cKbisMail").onclick = () => kbisMail(d);
   $("cErr").textContent = ""; $("cPrev").classList.add("hidden"); $("cNext").textContent = "Terminer"; $("cNext").onclick = () => { $("cNext").onclick = nextHandler; history.back(); };
 }
@@ -2646,20 +2698,18 @@ function initSig() {
 }
 
 /* Envoi au script de suivi. Renvoie true si le dossier est parti. */
-async function sendDossier(d, interactive) {
-  if (d.status === "envoye" || d._sending) return d.status === "envoye";
+function sendDossier(d, interactive) { return d.status === "envoye" ? Promise.resolve(true) : enCours(d.id, () => dossierEnvoi(d, interactive)); }
+async function dossierEnvoi(d, interactive) {
   if (!navigator.onLine) { d.status = "attente"; await dSave(); renderDossiers(); return false; }
-  d._sending = true;
   try {
     const tok = interactive ? await getToken() : (token && tokenExp > Date.now() + 60000 ? token : null);
     if (!tok) { d.status = "attente"; return false; }
     const payload = { id: d.id, test: TEST, commercial: ls.get("email") || "", created: d.created, validated: d.validated || Date.now(),
       f: Object.fromEntries(Object.entries(d.f).filter(([k]) => !k.startsWith("_"))), ph: d.ph, sig: d.sig, gps: d.gps,
       cgv: d.cgv || null, reglement: CL.reglement, appv: APPV };
-    const r = await fetch(C.trackUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ token: tok, action: "dossier", dossier: payload }) });
-    const j = await r.json();
+    const j = await posteScript({ token: tok, action: "dossier", dossier: payload });
     if (j && j.error === "auth") jetonRefuse();
-    if (!j || !j.ok) throw new Error((j && j.error) || "réponse invalide");
+    if (!j || !j.ok) throw new Error(j && j.error ? j.error + (j.detail ? " : " + j.detail : "") : "réponse invalide");
     if (!j.folder) throw new Error("script de suivi à mettre à jour"); // ancien script : il répond « ok » sans rien enregistrer
     // Envoyé : on ne garde que le résumé, jamais les pièces, photos ni signature (et l'e-mail du client tant que son Kbis manque, pour le lui demander)
     const sansKbis = !payload.ph.kbis;
@@ -2670,12 +2720,12 @@ async function sendDossier(d, interactive) {
     track("client", null, "envoyé");
     return true;
   } catch (e) {
-    d.status = "erreur"; d.errCo = !!e.connexion; d.err = /action inconnue|dossier/i.test(e.message || "") ? "script de suivi à mettre à jour" : e.message || "erreur"; reportError("Dossier client", e);
+    d.status = "erreur"; d.errCo = !!e.connexion; d.err = e.message || "erreur"; reportError("Dossier client", e);
     return false;
-  } finally { d._sending = false; await dSave(); renderDossiers(); }
+  } finally { await dSave(); }
 }
 async function sendPending() {
-  for (const d of dossiers) if (d.status === "attente" || d.status === "erreur") await sendDossier(d, false);
+  for (const d of [...dossiers]) if (d.status === "attente" || d.status === "erreur") await sendDossier(d, false);
   for (const d of dossiers) if (kbisOuvert(d) && d.kbis.st !== "du") await sendKbis(d, false);
   await syncComptes();
 }
@@ -2694,7 +2744,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
   if ("serviceWorker" in navigator) {
     // Nouvelle version publiée : l'app se recharge seule (hors lecture d'un document), et vérifie à chaque retour au premier plan
     const hadCtl = !!navigator.serviceWorker.controller; let reloaded = false;
-    const reloadSoon = () => { if (reloaded || !hadCtl) return; if (!$("viewer").classList.contains("hidden") || !$("stockv").classList.contains("hidden") || !$("clientv").classList.contains("hidden") || !$("encv").classList.contains("hidden")) return setTimeout(reloadSoon, 5000); reloaded = true; location.reload(); };
+    const reloadSoon = () => { if (reloaded || !hadCtl) return; if (envois.size || !$("viewer").classList.contains("hidden") || !$("stockv").classList.contains("hidden") || !$("clientv").classList.contains("hidden") || !$("encv").classList.contains("hidden")) return setTimeout(reloadSoon, 5000); reloaded = true; location.reload(); };
     navigator.serviceWorker.addEventListener("controllerchange", reloadSoon);
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
       reg.update().catch(() => {});
@@ -2705,7 +2755,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
   try { await openDb(); } catch (e) { showHello(); $("helloMsg").textContent = "Stockage indisponible sur cet appareil."; return; }
   index = (await get("meta", "index")) || []; rows = (await get("meta", "rows")) || [];
   stock = (await get("meta", "stock")) || null; showStockBtn();
-  dossiers = (await get("meta", "dossiers")) || []; for (const d of dossiers) delete d._sending; // app fermée en plein envoi : le dossier doit pouvoir repartir
+  dossiers = (await get("meta", "dossiers")) || []; for (const d of dossiers) delete d._sending; // marque laissée par les versions avant v2.36
   renderDossiers();
   tarif = (await get("meta", "tarif")) || null;
   have = new Set(await keys("files")); await loadThumbs();
