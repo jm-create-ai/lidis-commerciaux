@@ -183,7 +183,7 @@ async function sync() {
     const folders = {}; for (const f of all) if (f.mimeType === "application/vnd.google-apps.folder") folders[f.id] = f;
     const docs = all.filter(f => f.mimeType === "application/pdf" || /^image\/(jpeg|png)$/.test(f.mimeType)).map(f => ({
       id: f.id, name: f.name, mime: f.mimeType, size: +f.size || 0, md5: f.md5Checksum || f.modifiedTime,
-      created: f.createdTime, modified: f.modifiedTime, link: ((f.description || "").match(/https?:\/\/\S+/) || [""])[0], ...classify(f, folders) }));
+      created: f.createdTime, modified: f.modifiedTime, link: premierLien(f.description), ...classify(f, folders) }));
 
     // Message et bannière depuis le Google Sheet
     // On lit d'abord le Sheet par son identifiant, sinon on le cherche par son nom.
@@ -959,10 +959,13 @@ async function renderShare(type) {
 function download(blob, fname) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const docFile = () => new File([vBlob], enAvant(vFile.name).replace(/[^\w\u00C0-\u017F .-]+/g, "") || "catalogue.pdf", { type: vFile.mime });
 /* Lien en ligne (Calaméo…) d'un document : description du PDF sur le Drive, sinon config.js ou lignes « calameo » du Sheet, titre = nom du document (ou son début), lien = adresse */
+// Le Drive ajoute parfois du HTML à la description (« …?authid=xxx<br /> ») : le lien s'arrête avant la balise
+const premierLien = t => ((t || "").replace(/&amp;/g, "&").match(/https?:\/\/[^\s<>"']+/) || [""])[0];
 function webLink(f) {
-  if (f.link) return safeLink(unwrapLink(f.link.trim())); // lien collé dans la description du PDF sur le Drive (https seulement)
+  const lu = premierLien(f.link); // relu ici aussi : les tablettes déjà synchronisées ont gardé l'ancien lien
+  if (lu) return safeLink(unwrapLink(lu)); // lien collé dans la description du PDF sur le Drive (https seulement)
   const n = nrm(nom(f.name)).trim(), vu = nrm(title(f.name)).trim();
-  const r = [...liveRows("calameo"), ...liveRows("lien"), ...((window.LIDIS_CONFIG || {}).liensEnLigne || [])].find(r => { const t = nrm(r.titre || "").trim(); return t && /^https?:\/\//i.test(r.lien || "") && (n.startsWith(t) || vu.startsWith(t)); });
+  const r = [...liveRows("calameo"), ...liveRows("lien"), ...((window.LIDIS_CONFIG || {}).liensEnLigne || []).filter(r => !r.drive)].find(r => { const t = nrm(r.titre || "").trim(); return t && /^https?:\/\//i.test(r.lien || "") && (n.startsWith(t) || vu.startsWith(t)); });
   return r ? safeLink(unwrapLink(r.lien.trim())) : "";
 }
 // Adresse montrée au client : l'adresse courte LIDIS (config.js, champ « court ») si elle mène à ce catalogue, sinon le lien complet
@@ -983,7 +986,10 @@ function unwrapLink(u) {
   return u;
 }
 /* ---------- Envoi de plusieurs liens en ligne (Calaméo) avec un e-mail pré-rédigé ---------- */
-const linkDocs = () => index.filter(f => shown(f) && f.mime === "application/pdf" && webLink(f)).sort((a, b) => stamp(b) - stamp(a));
+// Rangés comme les rayons : par rubrique, puis l'ordre choisi dans le Sheet, puis l'alphabet (jamais par date : l'ordre ne bouge pas)
+const epingle = (a, b) => { const x = pinRank(a), y = pinRank(b); return x === y ? 0 : x - y; };
+const linkDocs = () => index.filter(f => shown(f) && f.mime === "application/pdf" && webLink(f))
+  .sort((a, b) => ord(a) - ord(b) || lab(a).localeCompare(lab(b)) || epingle(a, b) || title(a.name).localeCompare(title(b.name), "fr", { numeric: true }));
 function linksMail(sel) {
   const fs = linkDocs().filter(f => sel.has(f.id)), sig = ls.get("sig") || "";
   const subject = fs.length === 1 ? `LIDIS : ${title(fs[0].name)}` : "LIDIS : nos catalogues en ligne";
@@ -998,8 +1004,9 @@ function linksMenu(pre) {
   let subEdited = false, bodyEdited = false, bloc = "";
   $("mt").textContent = "Envoyer des liens";
   $("mBody").innerHTML = docs.length ? `<p class="foot" style="margin:0 0 8px">Cochez les catalogues à envoyer : le client reçoit des liens légers à consulter en ligne, sans pièce jointe.</p>
-    <div class="lkl">${docs.map(f => `<label class="lk"><input type="checkbox" value="${esc(f.id)}"${sel.has(f.id) ? " checked" : ""}><span>${esc(title(f.name))}<small>${esc(lab(f))}</small></span></label>`).join("")}</div>
-    <h3 class="shh">Votre signature <small>(gardée pour les prochains envois)</small></h3>
+    ${[...new Set(docs.map(lab))].map(r => `<fieldset class="lkg"><legend>${esc(r)}</legend><div>${docs.filter(f => lab(f) === r).map(f => `<label class="lk"><input type="checkbox" value="${esc(f.id)}"${sel.has(f.id) ? " checked" : ""}><span>${esc(title(f.name))}</span></label>`).join("")}</div></fieldset>`).join("")}
+    <div class="lkbar hidden" id="lkBar"><button type="button" id="lkZero">Tout décocher</button><button type="button" class="primary" id="lkGo"></button></div>
+    <h3 class="shh" id="lkSuite">Votre signature <small>(gardée pour les prochains envois)</small></h3>
     <input id="lkSig" class="lkin" placeholder="Prénom Nom, LIDIS, téléphone" value="${esc(ls.get("sig") || "")}">
     <h3 class="shh">Objet</h3><input id="lkSub" class="lkin">
     <h3 class="shh">Message <small>(modifiable)</small></h3><textarea id="lkBody" class="lkta" rows="10"></textarea>
@@ -1021,9 +1028,13 @@ function linksMenu(pre) {
       else if (m.fs.length) b.value = b.value.trimEnd() + "\n\n" + m.bloc + "\n";
     }
     bloc = m.bloc;
+    $("lkBar").classList.toggle("hidden", !sel.size);
+    $("lkGo").textContent = `Voir le message (${sel.size})`;
   };
   fill();
   $("mBody").querySelectorAll(".lk input").forEach(c => c.onchange = () => { c.checked ? sel.add(c.value) : sel.delete(c.value); fill(); });
+  $("lkZero").onclick = () => { sel.clear(); $("mBody").querySelectorAll(".lk input").forEach(c => { c.checked = false; }); fill(); };
+  $("lkGo").onclick = () => $("lkSuite").scrollIntoView({ behavior: "smooth", block: "start" });
   $("lkSig").oninput = () => { ls.set("sig", $("lkSig").value.trim()); fill(); };
   $("lkBody").oninput = () => { bodyEdited = true; };
   $("lkSub").oninput = () => { subEdited = true; };
@@ -2100,7 +2111,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.54";
+const APPV = "v2.57";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
