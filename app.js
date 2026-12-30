@@ -446,7 +446,7 @@ function stateText() {
   const t = +ls.get("lastSync");
   if (!t) return "Jamais synchronisé";
   const d = new Date(t), today = new Date().toDateString() === d.toDateString();
-  return "À jour " + (today ? "aujourd'hui à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + fmtDay(t)) + (navigator.onLine ? "" : " · hors ligne");
+  return "À jour " + (today ? "à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "le " + fmtDay(t)) + (navigator.onLine ? "" : " · hors ligne");
 }
 function cats() {
   const m = new Map(); for (const f of index) if (shown(f) && !m.has(f.cat)) m.set(f.cat, { cat: f.cat, label: lab(f), order: ord(f) });
@@ -1619,7 +1619,7 @@ $("offBadge").onclick = () => {
 };
 
 /* ---------- remontée des erreurs dans le suivi (pour diagnostiquer une tablette à distance) ---------- */
-const APPV = "v2.40";
+const APPV = "v2.56";
 const sysInfo = (() => { const u = navigator.userAgent; const a = u.match(/Android [\d.]+/), i = u.match(/OS (\d+)_(\d+)/), c = u.match(/Chrome\/(\d+)/);
   return [a ? a[0] : i ? "iOS " + i[1] + "." + i[2] : "", c ? "Chrome " + c[1] : /Safari/.test(u) ? "Safari" : "", matchMedia("(display-mode: standalone)").matches ? "app installée" : "navigateur"].filter(Boolean).join(", "); })();
 const errSeen = new Set(); const lastErrs = [];
