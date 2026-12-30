@@ -68,7 +68,7 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 
 /* outils */
 .tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:18px 0 4px}
-.lkl{display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow:auto}.lk{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;cursor:pointer}.lk input{width:22px;height:22px;flex:none}.lk span{display:flex;flex-direction:column}.lk small{color:#667;font-size:13px}.lkin,.lkta{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;font:inherit;font-size:16px}.lkta{resize:vertical}
+.lkl{max-height:38vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r)}.lk{display:flex;gap:12px;align-items:center;padding:11px 14px;cursor:pointer;font-weight:700}.lk+.lk{border-top:1px solid var(--line)}.lk:has(:checked){background:var(--band)}.lk small{font-weight:500}.lk input{accent-color:var(--navy)}.lk input{width:22px;height:22px;flex:none}.lk span{display:flex;flex-direction:column}.lk small{color:#667;font-size:13px}.lkin,.lkta{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;font:inherit;font-size:16px}.lkta{resize:vertical}
 .bgadd{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px dashed var(--line);border-radius:var(--r);cursor:pointer;font-weight:600}.bgpics{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.bgpics span{position:relative}.bgpics img{height:90px;border-radius:var(--tag);border:1px solid var(--line)}.bgpics button{position:absolute;top:-8px;right:-8px;width:26px;height:26px;min-height:0;padding:0;border-radius:50%;font-size:13px}
 .prods .sr{align-items:flex-start}.prods .pgs{margin-top:6px}.nocat{color:#99a;font-style:italic}
 .rbox{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:8px}.rbtn{min-height:38px;padding:0 12px;font-size:14px;border-radius:var(--r)}.rinfo{font-size:13px;color:#a33;font-weight:600}.rinfo.ok{color:#2a7a3a}.rmsg{font-size:13px;color:#2a7a3a;flex-basis:100%}.rcom{flex-basis:100%}
@@ -148,14 +148,16 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 #sq{width:100%;min-height:52px;border:1px solid var(--line);border-radius:var(--r);padding:0 16px;font-size:18px;background:var(--card)}
 .sinfo{font-size:13px;color:var(--mute);margin:8px 2px 12px}.sinfo .warn{color:#a35200;font-weight:600}.sinfo .note{display:inline-block;margin-top:4px;color:#1f6b3a;font-weight:600}
 .sr{display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line);padding:14px 16px;margin-bottom:-1px}
+/* Une liste = un seul panneau : seuls les coins du premier et du dernier sont arrondis */
+#sRes>.sr:first-child,.push>.seg+.sr,.dossiers>.dos:first-of-type{border-radius:var(--r) var(--r) 0 0}#sRes>.sr:last-child,.push>.sr:last-child,.dossiers>.dos:last-of-type{border-radius:0 0 var(--r) var(--r)}#sRes>.sr:only-child,.push>.seg+.sr:last-child,.dossiers>.dos:only-of-type{border-radius:var(--r)}
 .sr.multi{cursor:pointer}
 .sl{flex:1;min-width:0}.sl b{display:block;font-size:16px;line-height:1.25}.sl small{display:block;line-height:1.35;margin-top:2px;color:var(--mute);font-size:13px}
 .sv{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none}
-.sv .sq{font-size:30px;font-weight:800;letter-spacing:-.02em;color:var(--navy);line-height:1}.sv small{font-size:12px;color:var(--mute)}
+.sv .sq{font-size:34px;font-weight:800;letter-spacing:-.02em;color:var(--navy);line-height:1}.sv small{font-size:12px;color:var(--mute)}
 .ddm{font-size:14px;font-weight:700;color:#1f6b3a;white-space:nowrap}.ddm.soon{color:#b3261e}.ddm.none{color:var(--mute);font-weight:500}
-.push{margin:4px 0 22px}.phead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:0 2px 8px}.phead b{font-size:17px;color:var(--claret)}.phead span{font-size:13px;color:var(--mute)}
+.push{margin:4px 0 22px}.phead{display:flex;align-items:center;gap:10px;margin:0 0 8px}.phead b{font-size:20px;line-height:1.15;font-weight:800;letter-spacing:-.01em;color:var(--navy)}.phead span{font-size:14px;color:var(--mute);white-space:nowrap}@media(max-width:600px){.phead{display:grid;grid-template-columns:1fr auto;gap:0 10px}.phead span{grid-row:2}.phead .phide{grid-row:1/3;grid-column:2}}
 .seg.hz button{min-height:38px;font-size:14px}
-.pbtn{display:flex;align-items:center;gap:10px;width:100%;margin:4px 0 18px;padding:16px;border-radius:var(--r);border:0;background:var(--gold);color:var(--navy);text-align:left}.pbtn b{color:var(--navy);font-size:16px}.pbtn span{flex:1;font-size:14px;font-weight:500}.pbtn i{font-style:normal;font-size:22px}.phide{margin-left:auto;padding:4px 10px;font-size:13px}
+.pbtn{display:flex;align-items:center;gap:10px;width:100%;margin:4px 0 18px;padding:16px;border-radius:var(--r);border:0;background:var(--gold);color:var(--navy);text-align:left}.pbtn b{color:var(--navy);font-size:19px;font-weight:800;letter-spacing:-.01em}.pbtn span{font-size:15px;font-weight:500}.pbtn i{margin-left:auto}@media(max-width:600px){.pbtn{position:relative;flex-direction:column;align-items:flex-start;gap:2px}.pbtn i{position:absolute;right:18px;top:50%;transform:translateY(-50%)}}.pbtn i{font-style:normal;font-size:22px}.phide{margin-left:auto;padding:4px 10px;font-size:13px}
 .pnone{background:#e7f4ec;color:#1f6b3a;font-weight:600;border-radius:var(--r);padding:12px 14px;font-size:14px}
 .sr.pr.urg .ddm{background:#b3261e;color:#fff;border-radius:var(--tag);padding:2px 8px}
 .pst{margin:0 0 8px}.pst .sr{margin-bottom:-1px}.pst .lots div span:last-child{font-weight:700}
@@ -383,6 +385,8 @@ body:has(#testBand) .cfoot{padding-bottom:36px}
 
 /* Très petits téléphones */
 @media(max-width:360px){.seg button{font-size:14px}.bar .wrap{gap:8px}.logo img{height:19px}.bar #syncBtn{font-size:13px}.bar .state{font-size:11px}}
+/* Écrans ouverts par-dessus l'accueil : même titre partout */
+#stockv>.vbar b,#cgvv>.vbar b{font-size:21px;font-weight:800;letter-spacing:-.01em;padding-left:6px}
 </style>
 </head>
 <body data-view="home">
@@ -440,7 +444,7 @@ body:has(#testBand) .cfoot{padding-bottom:36px}
   <div id="catv">
   <div class="cathead" id="catHead"><button id="homeBtn" type="button">‹ Accueil</button><h1>Catalogues</h1></div>
   <div class="tools">
-    <div class="qwrap"><input id="q" type="search" placeholder="Rechercher un catalogue, un produit (nom ou code), un fournisseur…" aria-label="Rechercher"><button id="qClear" class="qx hidden" type="button" aria-label="Effacer la recherche">✕</button></div>
+    <div class="qwrap"><input id="q" type="search" placeholder="Produit, code, fournisseur…" aria-label="Rechercher"><button id="qClear" class="qx hidden" type="button" aria-label="Effacer la recherche">✕</button></div>
     <button id="stockBtn" class="hidden">Stock &amp; DDM</button>
     <button id="linksBtn" class="hidden">Envoyer des liens</button>
     <button id="newsBtn">Nouveautés</button>
